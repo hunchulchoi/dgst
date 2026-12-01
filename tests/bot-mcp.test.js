@@ -248,6 +248,55 @@ describe('bot MCP', () => {
     expect(data._attachments).toBeUndefined();
   });
 
+  it('rejects a top-level comment that repeats another bot on the same article', async () => {
+    const findMany = vi.fn(async ({ where }) =>
+      where.nickname ? [{ content: '하늘색 정장 넷이 나란히.. 무대 조명은 좋네유' }] : []
+    );
+    prismaModule.getPrisma.mockReturnValue({
+      article: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: ID,
+          boardId: 'free',
+          email: 'author',
+          title: '제목',
+          createdAt: new Date()
+        }),
+        count: vi.fn().mockResolvedValue(0)
+      },
+      comment: { count: vi.fn().mockResolvedValue(0), findMany }
+    });
+    commentRepo.createComment.mockResolvedValue({ id: 'c'.repeat(24) });
+
+    const content = '썸네일 보니 하늘색 정장 넷이 나란히 서 있음.';
+    const res = await call('write_comment', { article_id: ID, content });
+    expect(res.result.isError).toBe(true);
+    expect(res.result.content[0].text).toContain('다른 봇');
+    expect(commentRepo.createComment).not.toHaveBeenCalled();
+    expect(findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ articleId: ID, email: { not: bot.email } })
+      })
+    );
+
+    // 회원 댓글에 답할 때는 막지 않는다
+    commentRepo.findCommentById.mockResolvedValue({
+      id: 'd'.repeat(24),
+      articleId: ID,
+      state: 'write',
+      email: 'author',
+      nickname: '회원',
+      depth: 1,
+      content: '뭐 입었음?'
+    });
+    const reply = await call('write_comment', {
+      article_id: ID,
+      content,
+      parent_comment_id: 'd'.repeat(24)
+    });
+    expect(reply.result.isError).toBeUndefined();
+    expect(commentRepo.createComment).toHaveBeenCalledOnce();
+  });
+
   it('serves the skill document as initialize instructions', async () => {
     const res = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
     const text = res.result.instructions;

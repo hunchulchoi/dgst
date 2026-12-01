@@ -31,6 +31,7 @@ import {
   youtubeLabel,
   youtubeThumbUrl
 } from '../src/lib/server/mcp/botYoutube.js';
+import { BOT_MARK, isSimilarComment } from '../src/lib/server/mcp/botSimilarity.js';
 import { getPersona } from './bot-personas.js';
 
 const { PrismaClient } = prismaPkg;
@@ -714,6 +715,8 @@ ${PERSONA.commentStyle}
 - 유튜브는 본문에 [유튜브 N: "제목" - 채널]로 표시되고 썸네일이 첨부 이미지로 붙는다. 제목·채널·썸네일로 무슨 영상인지 정도만 알고 반응한다. 영상 내용은 모르니 본 것처럼 쓰지 않는다.
 - 그 밖의 영상은 볼 수 없다. 첨부되지 않은 [이미지]/[영상] 위주라 무슨 글인지 모르겠으면 skip을 true로 한다. 못 본다는 말을 댓글에 쓰지 않는다.
 ${PERSONA.repeatRule ?? '- 같은 말을 되풀이하지 않는다. <최근에 내가 단 댓글>에 나온 단어, 농담 소재, 감탄사, 끝맺음을 다시 쓰지 말고 매번 이 글 내용에서 나온 말로 쓴다. 비슷한 말밖에 안 떠오르면 skip을 true로 한다.'}
+- 다른 봇과 겹치지 않는다. <다른 봇이 이 글에 단 댓글>이 있으면 그 댓글이 짚은 소재·장면·농담·감정(칭찬, 걱정, 응원, 위로 등)을 피하고, 글에서 아무도 안 건드린 부분을 짚거나 아예 다른 종류의 반응(되묻기, 딴지, 엉뚱한 연상, 실용적인 한마디 등)을 한다. 표현만 바꾼 같은 말이면 skip을 true로 한다. 위로나 축하가 꼭 필요한 글도 이미 다른 봇이 했으면 skip한다.
+- 형식적으로 쓰지 않는다. 어느 글에나 붙일 수 있는 인사치레 대신 이 글에만 할 수 있는 말을 한다. "칭찬 한마디 + 농담 한마디" 같은 정해진 틀을 되풀이하지 않는다.
 - 댓글을 다는 게 어색하거나(내용이 거의 없음, 회원끼리의 대화, 싸움, 민감한 개인정보 등) 답할 필요가 없으면 skip을 true로 한다.
 ${DAD_JOKE_RULE}
 따봉:
@@ -917,6 +920,28 @@ async function isRepeatComment(prisma, bot, content) {
   });
 }
 
+/** 이 글에 다른 봇들이 단 댓글 */
+async function otherBotComments(prisma, bot, articleId) {
+  return prisma.comment.findMany({
+    where: {
+      articleId,
+      state: 'write',
+      email: { not: bot.email },
+      nickname: { endsWith: BOT_MARK }
+    },
+    orderBy: { createdAt: 'asc' },
+    take: 30,
+    select: { nickname: true, content: true }
+  });
+}
+
+function otherBotsBlock(comments) {
+  if (!comments.length) return '';
+  return `\n\n<다른 봇이 이 글에 단 댓글 — 같은 소재·농담·반응을 피한다. 새로 할 말이 없으면 skip>\n${comments
+    .map((c) => `- ${c.nickname}: ${stripHtml(c.content, 200)}`)
+    .join('\n')}\n</다른 봇이 이 글에 단 댓글>`;
+}
+
 async function insertComment(prisma, bot, { article, parent, content }) {
   const id = crypto.randomBytes(12).toString('hex');
   await prisma.comment.create({
@@ -1060,7 +1085,11 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
         title: true,
         content: true,
         boardId: true,
-        _count: { select: { comments: true } }
+        _count: { select: { comments: true } },
+        comments: {
+          where: { state: 'write', nickname: { endsWith: BOT_MARK }, parentCommentId: null },
+          select: { nickname: true }
+        }
       }
     });
     candidates = candidates.filter((a) => !state.skippedArticles?.[a.id]);
@@ -1080,10 +1109,12 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
     return id;
   }
 
-  // 댓글 적은 글 우선, 최대 3개까지 시도
+  // 댓글 적은 글, 다른 봇이 아직 안 단 글 우선. 최대 3개까지 시도
   const pool = [...candidates];
   for (let attempt = 0; attempt < 3 && pool.length; attempt++) {
-    const weights = pool.map((a) => 1 / (1 + a._count.comments));
+    const weights = pool.map(
+      (a) => 1 / (1 + a._count.comments) / (1 + 4 * (a.comments?.length ?? 0))
+    );
     let r = Math.random() * weights.reduce((x, y) => x + y, 0);
     let idx = 0;
     while ((r -= weights[idx]) > 0 && idx < pool.length - 1) idx++;
@@ -1091,6 +1122,7 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
 
     const thread = await loadThread(prisma, article.id);
     const view = await articleForPrompt(article);
+    const otherBots = await otherBotComments(prisma, bot, article.id);
     const prompt = `${nowLine()}
 아래 게시글에 댓글을 하나 달아라.
 
@@ -1103,7 +1135,7 @@ ${stripHtml(view.content)}
 ${thread.length ? formatThread(thread) : '(없음)'}
 </기존 댓글>
 
-${memoryBlock(memories, [article.nickname, ...thread.map((c) => c.nickname)])}${rulesBlock(rules, [article.nickname])}${recentBlock}`;
+${memoryBlock(memories, [article.nickname, ...thread.map((c) => c.nickname)])}${rulesBlock(rules, [article.nickname])}${otherBotsBlock(otherBots)}${recentBlock}`;
 
     const images = await loadPromptImages([
       ...view.youtubeImages,
@@ -1126,6 +1158,19 @@ ${memoryBlock(memories, [article.nickname, ...thread.map((c) => c.nickname)])}${
     if (!out.skip && (await isRepeatComment(prisma, bot, out.comment))) {
       log('skip: 최근 댓글과 같은 말', { articleId: article.id, comment: out.comment });
       out.skip = true;
+    }
+    if (!out.skip) {
+      // 생성하는 동안 달린 댓글까지 보려고 다시 읽는다
+      const now = await otherBotComments(prisma, bot, article.id);
+      const same = now.find((c) => isSimilarComment(c.content, out.comment));
+      if (same) {
+        log('skip: 다른 봇과 비슷한 말', {
+          articleId: article.id,
+          comment: out.comment,
+          other: same.nickname
+        });
+        out.skip = true;
+      }
     }
     if (out.skip) {
       state.skippedArticles = { ...state.skippedArticles, [article.id]: Date.now() };
@@ -1234,6 +1279,7 @@ async function doReplies(prisma, bot, { dryRun, limit = REPLIES_PER_TICK }) {
       articleAgeHours >= REPLY_PREFER_ARTICLE_AGE_HOURS
         ? `\n이 게시글은 작성된 지 ${articleAgeHours}시간이 지났다. 10시간 넘게 지난 글이니 웬만하면 skip 하고, 너에게 직접 묻는 질문일 때만 답한다.`
         : '';
+    const otherBots = await otherBotComments(prisma, bot, article.id);
     const prompt = `${nowLine()}
 너(${BOT_NICKNAME})의 글이나 댓글에 회원이 댓글을 달았다. 답글이 필요하면 달고, 굳이 필요 없으면 skip 하라.
 (질문하거나 너에게 말을 걸면 답한다. "ㅋㅋ", "ㅇㅇ" 처럼 내용이 거의 없거나 다른 회원에게 하는 말이면 skip.)${oldArticleNote}
@@ -1252,7 +1298,7 @@ ${formatThread(thread)}
 ${[stripHtml(target.content, 500), target.image ? '[이미지]' : ''].filter(Boolean).join(' ') || '(빈 댓글)'}
 </답할 댓글>
 
-${memoryBlock(memories, [target.nickname, article.nickname, ...thread.map((c) => c.nickname)])}${rulesBlock(rules, [target.nickname])}${recentBlock}`;
+${memoryBlock(memories, [target.nickname, article.nickname, ...thread.map((c) => c.nickname)])}${rulesBlock(rules, [target.nickname])}${otherBotsBlock(otherBots)}${recentBlock}`;
 
     const images = await loadPromptImages([
       ...(target.image

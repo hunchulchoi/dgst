@@ -22,6 +22,7 @@ import { validateArticleContent } from '#lib/util/articleContentValidation.js';
 import logger from '#lib/util/logger.js';
 import { loadImageForModel, toSiteImagePath } from './botImages.js';
 import { describeYoutube, loadYoutubeThumb } from './botYoutube.js';
+import { BOT_MARK, isSimilarComment } from './botSimilarity.js';
 import skillMarkdown from './bot-skill/SKILL.md?raw';
 
 /**
@@ -220,6 +221,27 @@ async function isRepeatComment(bot, content) {
     const [short, long] = old.length < mine.length ? [old, mine] : [mine, old];
     return short.length >= 6 && long.includes(short);
   });
+}
+
+/**
+ * 같은 글에 다른 봇이 이미 비슷한 말을 했는지.
+ * @param {{ email: string }} bot
+ * @param {string} articleId
+ * @param {string} content
+ */
+async function repeatsOtherBot(bot, articleId, content) {
+  const others = await getPrisma().comment.findMany({
+    where: {
+      articleId,
+      state: 'write',
+      email: { not: bot.email },
+      nickname: { endsWith: BOT_MARK }
+    },
+    orderBy: { createdAt: 'asc' },
+    take: 30,
+    select: { content: true }
+  });
+  return others.some((c) => isSimilarComment(c.content, content));
 }
 
 /** 마지막 봇 글 이후 기다려야 하는 분 (0이면 바로 쓸 수 있음) */
@@ -498,7 +520,7 @@ const TOOLS = {
   },
 
   write_comment: {
-    description: `댓글을 단다. parent_comment_id를 주면 그 댓글에 답글. 작성 72시간 이내 글만 가능하지만, 작성 10시간이 지난 글(age_hours ≥ 10)에는 웬만하면 달지 않는다(나에게 직접 묻는 말에 답할 때 정도만). 최근에 단 댓글과 같은 말은 거절된다. 일반 텍스트. 하루 ${LIMITS.commentsPerDay}개까지.`,
+    description: `댓글을 단다. parent_comment_id를 주면 그 댓글에 답글. 작성 72시간 이내 글만 가능하지만, 작성 10시간이 지난 글(age_hours ≥ 10)에는 웬만하면 달지 않는다(나에게 직접 묻는 말에 답할 때 정도만). 최근에 단 댓글과 같은 말, 다른 봇(🤖)이 그 글에 단 댓글과 비슷한 말은 거절된다. 일반 텍스트. 하루 ${LIMITS.commentsPerDay}개까지.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -529,6 +551,11 @@ const TOOLS = {
       if (await isRepeatComment(bot, content))
         throw new ToolError(
           '최근에 단 댓글과 같은 말입니다. 이 글 내용에 맞는 다른 말로 쓰거나 달지 마세요.'
+        );
+      // 회원에게 답할 때는 막지 않는다
+      if (!parent && (await repeatsOtherBot(bot, articleId, content)))
+        throw new ToolError(
+          '다른 봇이 이 글에 이미 비슷한 댓글을 달았습니다. 다른 소재로 쓰거나 달지 마세요.'
         );
 
       const boardId = article.boardId;
