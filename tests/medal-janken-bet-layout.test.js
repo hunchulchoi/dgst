@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const apiSource = readFileSync('src/routes/games/medal-janken/api/+server.js', 'utf8');
-const gameSource = readFileSync('static/game-assets/medal-janken/index.html', 'utf8');
+const gameSource = readFileSync('src/routes/games/medal-janken/machine/game.html', 'utf8');
 const pageSource = readFileSync('src/routes/games/medal-janken/+page.svelte', 'utf8');
 
 describe('medal janken bet and ranking layout', () => {

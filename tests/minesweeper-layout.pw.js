@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-test.use({ hasTouch: true, isMobile: true });
+// 게임은 신청한 회원만 열 수 있어 로컬 smoke 세션 서버를 쓴다 (playwright.config.js)
+test.use({ baseURL: 'http://127.0.0.1:5174', hasTouch: true, isMobile: true });
 
 test('minesweeper board scroll styles use overflow auto', () => {
   const source = readFileSync(
@@ -23,7 +24,7 @@ test('expert minesweeper board can be reached horizontally on mobile portrait', 
   page
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/games/minesweeper');
+  await page.goto('/games/minesweeper', { waitUntil: 'networkidle' });
 
   await page.getByRole('button', { name: '알겠어요! 게임 시작하기' }).click();
   await page.getByRole('button', { name: /고급/ }).first().click();
@@ -107,7 +108,7 @@ test('expert minesweeper rank stays below board and board scrolls on mobile land
   page
 }) => {
   await page.setViewportSize({ width: 844, height: 390 });
-  await page.goto('/games/minesweeper');
+  await page.goto('/games/minesweeper', { waitUntil: 'networkidle' });
 
   await page.getByRole('button', { name: '알겠어요! 게임 시작하기' }).click();
   await page.getByRole('button', { name: /고급/ }).first().click();
@@ -162,7 +163,7 @@ test('expert minesweeper rank moves below when board is wider than iPad portrait
   page
 }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
-  await page.goto('/games/minesweeper');
+  await page.goto('/games/minesweeper', { waitUntil: 'networkidle' });
 
   await page.getByRole('button', { name: '알겠어요! 게임 시작하기' }).click();
   await page.getByRole('button', { name: /고급/ }).first().click();
@@ -215,7 +216,7 @@ test('expert minesweeper rank moves below when board is wider than iPad portrait
 
 test('mobile board width limit is restored after leaving minesweeper', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/games/minesweeper');
+  await page.goto('/games/minesweeper', { waitUntil: 'networkidle' });
 
   await page.getByRole('button', { name: '알겠어요! 게임 시작하기' }).click();
   await page.getByRole('button', { name: /고급/ }).first().click();

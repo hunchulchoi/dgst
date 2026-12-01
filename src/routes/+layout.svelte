@@ -280,7 +280,13 @@
   async function showGameNotice() {
     if (!data.session?.user?.email || !isGameNoticeOpen()) return;
     const { promptGameNotice } = await import('#lib/util/gameNotice.js');
-    await promptGameNotice();
+    await promptGameNotice({
+      onDeclined: async () => {
+        // 게임 중이었으면 바로 나가고, 아니면 메뉴만 다시 그린다.
+        if (/^\/games?(\/|$)/.test(location.pathname)) location.assign('/');
+        else await refreshAll();
+      }
+    });
   }
 
   /** `load` 이후 idle에만 실행: 초기 HTML·hydration 경로와 경쟁시키지 않는다. */
@@ -517,6 +523,7 @@
     session={data.session}
     pathname={data.pathname}
     unreadAlarmCount={data.unreadAlarmCount}
+    gamesHidden={data.gamesHidden}
   />
   <Memo />
   <!-- 축하 배너는 필요할 때 다시 연결할 수 있도록 컴포넌트를 보존합니다. -->

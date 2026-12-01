@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { hasAnsweredGameNotice, saveGameNoticeChoice } from '#lib/server/gameAccessRequestRepo.js';
+import { getGameChoice, saveGameNoticeChoice } from '#lib/server/gameAccessRequestRepo.js';
 import logger from '#lib/util/logger.js';
 import { isGameNoticeOpen } from '#lib/util/gameNoticePeriod.js';
 
@@ -14,7 +14,7 @@ async function memberEmail(locals) {
 export async function GET({ locals }) {
   if (!isGameNoticeOpen()) return json({ show: false }, { headers: HEADERS });
   const email = await memberEmail(locals);
-  const show = !!email && !(await hasAnsweredGameNotice(email));
+  const show = !!email && (await getGameChoice(email)) === null;
   return json({ show }, { headers: HEADERS });
 }
 

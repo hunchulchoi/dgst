@@ -1,7 +1,8 @@
 // @ts-nocheck -- Browser callbacks use runtime DOM types.
 import { expect, test } from '@playwright/test';
 
-test.use({ viewport: { width: 1280, height: 1100 } });
+// 게임은 신청한 회원만 열 수 있어 로컬 smoke 세션 서버를 쓴다 (playwright.config.js)
+test.use({ baseURL: 'http://127.0.0.1:5174', viewport: { width: 1280, height: 1100 } });
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {

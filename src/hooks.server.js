@@ -19,9 +19,10 @@ import { evaluateAuthSignIn, resolveSafeAuthRedirect } from '#lib/server/auth/au
 import { createAuthDiagnostics } from '#lib/server/auth/diagnostics.js';
 import { offerSignInRecovery } from '#lib/server/auth/recovery.js';
 import crypto from 'crypto';
-import { redirect, json } from '@sveltejs/kit';
+import { isRedirect, redirect, json } from '@sveltejs/kit';
 import logger from '#lib/util/logger.js';
 import { serializeError, traceFromUnknown } from '#lib/util/formatErrorTrace.js';
+import { blockGameRequest } from '#lib/server/gameAccess.js';
 import { warmupConnections } from '#lib/server/warmup.js';
 import { isBoardHtmlPath } from '#lib/util/boardPaths.js';
 import { BOARD_UPLOAD_CHUNK_BYTES, BOARD_UPLOAD_SOURCE_MAX_BYTES } from '#lib/util/uploadLimits.js';
@@ -238,6 +239,9 @@ export async function handle({ event, resolve }) {
   // 커스텀 resolve 함수 생성
   /** @type {Parameters<import('@sveltejs/kit/hooks').Handle>[0]['resolve']} */
   const customResolve = async (resolveEvent, opts = {}) => {
+    const blocked = await blockGameRequest(resolveEvent);
+    if (blocked) return blocked;
+
     const upstreamTransform = opts.transformPageChunk;
 
     return resolve(resolveEvent, {
@@ -263,6 +267,7 @@ export async function handle({ event, resolve }) {
       authDiagnostics.completedCallback(event) ??
       (await authHandle({ event, resolve: customResolve }));
   } catch (authErr) {
+    if (isRedirect(authErr)) throw authErr;
     logger.error({
       message: 'Auth 처리 중 에러',
       pathname,

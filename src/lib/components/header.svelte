@@ -26,7 +26,7 @@
   import { setClientNavigationOperation } from '#lib/util/clientNavigationContext.js';
 
   // Svelte 5 Runes - Props
-  let { session, pathname, unreadAlarmCount = 0 } = $props();
+  let { session, pathname, unreadAlarmCount = 0, gamesHidden = false } = $props();
   const ALARM_POLL_INTERVAL_MS = 30_000;
 
   let navigatingSpinner = $state(false);
@@ -278,6 +278,8 @@
             <Icon name="bug-fill" class="text-warning me-2"/>버그 신고
           </NavLink>
         </NavItem> -->
+        {/if}
+        {#if session?.user?.nickname && !gamesHidden}
           <NavItem>
             <NavLink
               href="/games/slot"

@@ -1,11 +1,15 @@
 import { expect, test } from '@playwright/test';
 
+// 게임은 신청한 회원만 열 수 있어 로컬 smoke 세션 서버를 쓴다 (playwright.config.js)
+test.use({ baseURL: 'http://127.0.0.1:5174' });
+
 test('single-emoji slot comments render at three times the comment text size', async ({ page }) => {
   await page.route('**/games/slot**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
 
-    if (request.resourceType() === 'document') {
+    // 개발 서버의 소스 모듈(/src/routes/games/slot/...)은 가로채지 않는다
+    if (request.resourceType() === 'document' || !url.pathname.startsWith('/games/slot')) {
       await route.continue();
       return;
     }

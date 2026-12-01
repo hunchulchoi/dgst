@@ -34,6 +34,7 @@ declare global {
     interface PageData {
       session: Session | null;
       kakaoEnabled?: boolean;
+      gamesHidden?: boolean;
       isBlueDgstHost?: boolean;
       timeZone: string;
       hasTimeZoneCookie: boolean;

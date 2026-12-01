@@ -1,5 +1,6 @@
 import { KAKAO_CLIENT_ID, KAKAO_CLIENT_SECRET, BLUE_DGST_HOST } from '$app/env/private';
 import { getUnreadAlarmCount } from '#lib/server/alarm/alarmService.js';
+import { canUseGames } from '#lib/server/gameAccess.js';
 import { isBoardHtmlPath } from '#lib/util/boardPaths.js';
 import logger from '#lib/util/logger.js';
 import { traceFromUnknown } from '#lib/util/formatErrorTrace.js';
@@ -52,8 +53,19 @@ export const load = async (event) => {
   }
 
   let unreadAlarmCount = 0;
+  let gamesAllowed = true;
   if (session?.user?.email) {
-    unreadAlarmCount = await getUnreadAlarmCount(session.user.email);
+    [unreadAlarmCount, gamesAllowed] = await Promise.all([
+      getUnreadAlarmCount(session.user.email),
+      canUseGames(session.user.email).catch((err) => {
+        // 메뉴 표시용이라 실패해도 페이지는 띄운다. 접속 차단은 hooks에서 따로 한다.
+        logger.warn({
+          message: '[layout] game access lookup failed',
+          errorMessage: err instanceof Error ? err.message : String(err)
+        });
+        return true;
+      })
+    ]);
   }
 
   const kakaoId =
@@ -75,6 +87,7 @@ export const load = async (event) => {
   return {
     session,
     unreadAlarmCount,
+    gamesHidden: !gamesAllowed,
     kakaoEnabled,
     isBlueDgstHost,
     timeZone,

@@ -1,12 +1,16 @@
 import { getPrisma } from '#lib/database/prisma.js';
 
-/** @param {string} email */
-export async function hasAnsweredGameNotice(email) {
+/**
+ * 안내 팝업에서 고른 값. 아직 답하지 않았으면 null.
+ * @param {string} email
+ * @returns {Promise<string | null>}
+ */
+export async function getGameChoice(email) {
   const row = await getPrisma().gameAccessRequest.findUnique({
     where: { email },
-    select: { email: true }
+    select: { choice: true }
   });
-  return row !== null;
+  return row?.choice ?? null;
 }
 
 /**

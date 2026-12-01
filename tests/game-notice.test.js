@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const repo = vi.hoisted(() => ({
-  hasAnsweredGameNotice: vi.fn(),
+  getGameChoice: vi.fn(),
   saveGameNoticeChoice: vi.fn()
 }));
 const swal = vi.hoisted(() => ({ swalFire: vi.fn() }));
@@ -26,7 +26,7 @@ const event = (user, body) =>
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-03T23:59:59+09:00') });
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-04T23:59:59+09:00') });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -35,9 +35,9 @@ afterEach(() => {
 
 describe('game notice API', () => {
   it('shows only to members who have not answered', async () => {
-    repo.hasAnsweredGameNotice.mockResolvedValue(false);
+    repo.getGameChoice.mockResolvedValue(null);
     expect(await (await GET(event(member))).json()).toEqual({ show: true });
-    repo.hasAnsweredGameNotice.mockResolvedValue(true);
+    repo.getGameChoice.mockResolvedValue('declined');
     expect(await (await GET(event(member))).json()).toEqual({ show: false });
     expect(await (await GET(event(null))).json()).toEqual({ show: false });
     expect(await (await GET(event({ email: 'x' }))).json()).toEqual({ show: false });
@@ -50,8 +50,8 @@ describe('game notice API', () => {
     await expect(POST(event(null, { choice: 'applied' }))).rejects.toMatchObject({ status: 401 });
   });
 
-  it('closes at Friday 00:00 KST', async () => {
-    vi.setSystemTime(Date.parse('2026-12-04T00:00:00+09:00'));
+  it('closes at Saturday 00:00 KST', async () => {
+    vi.setSystemTime(Date.parse('2026-12-05T00:00:00+09:00'));
     expect(await (await GET(event(member))).json()).toEqual({ show: false });
     await expect(POST(event(member, { choice: 'applied' }))).rejects.toMatchObject({ status: 410 });
     expect(repo.saveGameNoticeChoice).not.toHaveBeenCalled();
@@ -76,7 +76,9 @@ describe('game notice popup', () => {
   ])('saves %o as %s', async (result, choice) => {
     const posts = stubFetch();
     swal.swalFire.mockResolvedValueOnce(result).mockResolvedValue({});
-    await promptGameNotice();
+    const onDeclined = vi.fn();
+    await promptGameNotice({ onDeclined });
+    expect(onDeclined).toHaveBeenCalledTimes(choice === 'declined' ? 1 : 0);
     expect(swal.swalFire.mock.calls[0][0]).toMatchObject({
       confirmButtonText: '신청',
       cancelButtonText: '괜찮습니다',

@@ -1,6 +1,9 @@
 // @ts-nocheck -- Playwright browser callbacks use runtime DOM types.
 import { expect, test } from '@playwright/test';
 
+// 게임은 신청한 회원만 열 수 있어 로컬 smoke 세션 서버를 쓴다 (playwright.config.js)
+test.use({ baseURL: 'http://127.0.0.1:5174' });
+
 const STORAGE_KEY = 'dgst_tetris_state';
 
 async function clearTetrisSave(page) {
@@ -78,9 +81,9 @@ async function getFilledCellPositions(page) {
 
 test.describe('tetris smoke', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/games/tetris');
+    await page.goto('/games/tetris', { waitUntil: 'networkidle' });
     await clearTetrisSave(page);
-    await page.reload();
+    await page.reload({ waitUntil: 'networkidle' });
   });
 
   test('start button begins playable game', async ({ page }) => {
@@ -127,7 +130,7 @@ test.describe('tetris smoke', () => {
       (key) => localStorage.getItem(key)?.includes('"screen":"playing"'),
       STORAGE_KEY
     );
-    await page.reload();
+    await page.reload({ waitUntil: 'networkidle' });
     await expect(pauseOverlay(page)).toBeVisible();
 
     const before = await getFilledCellPositions(page);
