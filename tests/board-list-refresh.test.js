@@ -27,6 +27,13 @@ describe('board list refresh API', () => {
     expect(await res.json()).toEqual({ articles: [], pageNo: 2 });
   });
 
+  it('leaves author emails out', async () => {
+    boardList.getBoardListPayload.mockResolvedValue({
+      articles: [{ _id: 'a', email: 'author@example.com' }]
+    });
+    expect(await (await request(null)).json()).toEqual({ articles: [{ _id: 'a' }] });
+  });
+
   it('treats visitors as anonymous and defaults to page 1', async () => {
     await request(null, '');
     expect(boardList.getBoardListPayload).toHaveBeenCalledWith('free', 1, undefined);
