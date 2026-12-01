@@ -350,13 +350,19 @@ export function getInitialLoadMeasurement(entry, fallbackPathname) {
 /**
  * foreground 초기 로드에서 운영 경보로 볼 지표만 남긴다.
  * `loadEventEnd` 단독 값은 비핵심 리소스에 쉽게 늘어나므로 3초로 둔다.
- * @param {{ durationMs: number, firstContentfulPaintMs?: number, largestContentfulPaintMs?: number, navigation: { ttfbMs: number } }} metrics
+ * 요청 전 시간(구글 로그인 왕복, 이전 페이지 정리, 리다이렉트)은 이 페이지의 로딩이 아니므로 뺀다.
+ * @param {{ durationMs: number, firstContentfulPaintMs?: number, largestContentfulPaintMs?: number, navigation: { ttfbMs: number, beforeFetchMs?: number } }} metrics
  */
 export function getInitialLoadAlertReasons(metrics) {
+  const beforeFetchMs = metrics.navigation.beforeFetchMs ?? 0;
+  /** @param {number | undefined} value */
+  const sinceFetch = (value) => (value ?? 0) - beforeFetchMs;
   const reasons = [];
-  if (metrics.durationMs >= INITIAL_LOAD_EVENT_ALERT_THRESHOLD_MS) reasons.push('loadEventEnd');
-  if ((metrics.firstContentfulPaintMs ?? 0) >= INITIAL_FCP_ALERT_THRESHOLD_MS) reasons.push('fcp');
-  if ((metrics.largestContentfulPaintMs ?? 0) >= INITIAL_LCP_ALERT_THRESHOLD_MS)
+  if (sinceFetch(metrics.durationMs) >= INITIAL_LOAD_EVENT_ALERT_THRESHOLD_MS)
+    reasons.push('loadEventEnd');
+  if (sinceFetch(metrics.firstContentfulPaintMs) >= INITIAL_FCP_ALERT_THRESHOLD_MS)
+    reasons.push('fcp');
+  if (sinceFetch(metrics.largestContentfulPaintMs) >= INITIAL_LCP_ALERT_THRESHOLD_MS)
     reasons.push('lcp');
   if (metrics.navigation.ttfbMs >= INITIAL_TTFB_ALERT_THRESHOLD_MS) reasons.push('ttfb');
   return reasons;

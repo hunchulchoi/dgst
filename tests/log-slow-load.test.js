@@ -71,6 +71,32 @@ describe('initial browser performance details', () => {
     ).toEqual(['loadEventEnd', 'fcp', 'ttfb']);
   });
 
+  it('does not alert on time spent before the request, such as a Google sign-in round trip', () => {
+    // 2026-11-30 21:41 구글 로그인 콜백 뒤 `/` (총 4,241ms 중 3,606ms가 요청 전)
+    const metrics = {
+      durationMs: 4241,
+      firstContentfulPaintMs: 4200,
+      largestContentfulPaintMs: 4230
+    };
+    expect(
+      getInitialLoadAlertReasons({ ...metrics, navigation: { ttfbMs: 146, beforeFetchMs: 3606 } })
+    ).toEqual([]);
+    expect(
+      getInitialLoadAlertReasons({ ...metrics, navigation: { ttfbMs: 146, beforeFetchMs: 0 } })
+    ).toEqual(['loadEventEnd', 'fcp', 'lcp']);
+  });
+
+  it('still alerts when the page itself is slow after a long wait before the request', () => {
+    expect(
+      getInitialLoadAlertReasons({
+        durationMs: 6000,
+        firstContentfulPaintMs: 3800,
+        largestContentfulPaintMs: 4500,
+        navigation: { ttfbMs: 900, beforeFetchMs: 2000 }
+      })
+    ).toEqual(['loadEventEnd', 'fcp', 'lcp', 'ttfb']);
+  });
+
   it('splits navigation time into network, server wait, download, and DOM phases', () => {
     expect(
       getNavigationTimingBreakdown({
