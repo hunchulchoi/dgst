@@ -30,6 +30,8 @@ declare global {
     interface Locals {
       getSession: () => Promise<Session | null>;
       auth: () => Promise<Session | null>;
+      /** 파일을 받아 저장한 요청 (느린 응답 로그에서 업로드로 구분) */
+      fileUpload?: boolean;
     }
     interface PageData {
       session: Session | null;

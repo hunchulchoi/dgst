@@ -23,6 +23,15 @@ describe('HTTP slow response thresholds', () => {
     );
   });
 
+  it('marks comment requests that carry a file so they are not counted as ordinary requests', () => {
+    const comment = readFileSync(
+      'src/routes/board/[boardId=boardId]/[[pageNo=integer]]/[articleId]/comment/+server.js',
+      'utf8'
+    );
+    expect(hooks).toContain('...(event.locals.fileUpload && { file_upload: true })');
+    expect(comment.match(/image\.size > 0\) \{\s+locals\.fileUpload = true;/g)).toHaveLength(2);
+  });
+
   it('sends the server processing time to browsers on HTML responses', () => {
     expect(hooks).toContain("headers.append('Server-Timing', `app;dur=${executionTime}`);");
   });

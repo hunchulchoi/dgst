@@ -171,6 +171,7 @@ export async function POST(event) {
     const image = data.get('image');
 
     if (image && image instanceof File && image.size > 0) {
+      locals.fileUpload = true;
       const stored = await write(image, userEmail, 'jjal', {
         compressVideo: isVideoAttachment(image)
       });
@@ -283,6 +284,7 @@ export async function PUT({ request, params, locals }) {
     const image = data.get('image');
 
     if (image && image instanceof File && image.size > 0) {
+      locals.fileUpload = true;
       const stored = await write(image, userEmail, 'jjal', {
         compressVideo: isVideoAttachment(image)
       });

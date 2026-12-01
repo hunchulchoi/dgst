@@ -376,7 +376,8 @@ export async function handle({ event, resolve }) {
     pathname,
     status,
     duration_ms: executionTime,
-    method: event.request.method
+    method: event.request.method,
+    ...(event.locals.fileUpload && { file_upload: true })
   };
 
   if (
