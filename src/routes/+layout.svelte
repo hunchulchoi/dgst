@@ -22,6 +22,7 @@
   } from '#lib/util/logSlowLoad.js';
   import { isExternalSerialPortError, reportClientError } from '#lib/util/reportClientPageError.js';
   import { isInterruptedFetchError } from '#lib/util/fetchErrors.js';
+  import { isGameNoticeOpen } from '#lib/util/gameNoticePeriod.js';
   import { isFreeBoardLegacyPath } from '#lib/util/boardPaths.js';
   import { alarmCount, boardListReloadKey, boardListReloading } from '#lib/util/store.js';
   import {
@@ -276,6 +277,12 @@
     console.warn('[layout] non-critical initial work skipped:', err);
   }
 
+  async function showGameNotice() {
+    if (!data.session?.user?.email || !isGameNoticeOpen()) return;
+    const { promptGameNotice } = await import('#lib/util/gameNotice.js');
+    await promptGameNotice();
+  }
+
   /** `load` 이후 idle에만 실행: 초기 HTML·hydration 경로와 경쟁시키지 않는다. */
   function scheduleNonCriticalInitialWork() {
     const run = () => {
@@ -284,6 +291,9 @@
       // "Importing a module script failed"로 reject한다. 다음 로드 때 다시 하므로 조용히 넘긴다.
       import('#lib/util/kakaoExternalBrowser.js')
         .then(({ promptKakaoExternalBrowser }) => promptKakaoExternalBrowser())
+        .catch(ignoreNonCriticalInitialWorkError)
+        // 팝업이 서로 덮어쓰지 않게 카카오 안내가 끝난 뒤에 띄운다.
+        .then(showGameNotice)
         .catch(ignoreNonCriticalInitialWorkError);
       syncTimeZoneCookie().catch(ignoreNonCriticalInitialWorkError);
     };
