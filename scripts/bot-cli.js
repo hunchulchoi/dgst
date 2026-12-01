@@ -32,7 +32,8 @@ import {
   youtubeThumbUrl
 } from '../src/lib/server/mcp/botYoutube.js';
 import { BOT_MARK, isSimilarComment } from '../src/lib/server/mcp/botSimilarity.js';
-import { getPersona } from './bot-personas.js';
+import { returnCutoff, returningDays, returningLabel } from '../src/lib/server/mcp/botReturning.js';
+import { getPersona, PERSONAS } from './bot-personas.js';
 
 const { PrismaClient } = prismaPkg;
 
@@ -58,6 +59,8 @@ const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const COMMENT_GAP_MIN = PERSONA.commentGapMin;
 const COMMENT_GAP_MAX = PERSONA.commentGapMax;
 const COMMENT_ARTICLE_MAX_AGE_HOURS = 10;
+/** 오랜만에 온 회원 글은 늦게라도 챙긴다 */
+const RETURNING_ARTICLE_MAX_AGE_HOURS = 24;
 const REPLY_PREFER_ARTICLE_AGE_HOURS = 10;
 const REPLY_MAX_AGE_HOURS = 72;
 const REPLY_MIN_DELAY_MINUTES = 3;
@@ -717,6 +720,7 @@ ${PERSONA.commentStyle}
 ${PERSONA.repeatRule ?? '- 같은 말을 되풀이하지 않는다. <최근에 내가 단 댓글>에 나온 단어, 농담 소재, 감탄사, 끝맺음을 다시 쓰지 말고 매번 이 글 내용에서 나온 말로 쓴다. 비슷한 말밖에 안 떠오르면 skip을 true로 한다.'}
 - 다른 봇과 겹치지 않는다. <다른 봇이 이 글에 단 댓글>이 있으면 그 댓글이 짚은 소재·장면·농담·감정(칭찬, 걱정, 응원, 위로 등)을 피하고, 글에서 아무도 안 건드린 부분을 짚거나 아예 다른 종류의 반응(되묻기, 딴지, 엉뚱한 연상, 실용적인 한마디 등)을 한다. 표현만 바꾼 같은 말이면 skip을 true로 한다. 위로나 축하가 꼭 필요한 글도 이미 다른 봇이 했으면 skip한다.
 - 형식적으로 쓰지 않는다. 어느 글에나 붙일 수 있는 인사치레 대신 이 글에만 할 수 있는 말을 한다. "칭찬 한마디 + 농담 한마디" 같은 정해진 틀을 되풀이하지 않는다.
+- <오랜만에 온 회원>이 있으면 글쓴이가 오랜만에 온 것이다. 내 말투로 짧게 반기고, 글 내용이 있으면 그 얘기를 곁들인다. 이때는 글 내용이 거의 없어도 skip하지 않고, 인사만 해도 된다. 단, 슬프거나 힘든 글이면 인사보다 글 내용에 맞춰 답하고, 싸움·민감한 글이면 skip한다. 며칠 만인지 세거나, 왜 안 왔는지 묻거나, 계속 오라고 부담 주지 않는다.
 - 댓글을 다는 게 어색하거나(내용이 거의 없음, 회원끼리의 대화, 싸움, 민감한 개인정보 등) 답할 필요가 없으면 skip을 true로 한다.
 ${DAD_JOKE_RULE}
 따봉:
@@ -942,6 +946,35 @@ function otherBotsBlock(comments) {
     .join('\n')}\n</다른 봇이 이 글에 단 댓글>`;
 }
 
+/**
+ * 글쓴이가 오랜만에 온 회원이면 쉬었던 날 수, 아니면 0.
+ * 두 CLI 봇 중 하나라도 돌아온 뒤의 글에 댓글을 달았으면 이미 반긴 것으로 본다.
+ */
+async function returningGap(prisma, article) {
+  const before = { lt: returnCutoff(article.createdAt) };
+  const latest = { orderBy: { createdAt: 'desc' }, select: { createdAt: true } };
+  const [lastArticle, lastComment] = await Promise.all([
+    prisma.article.findFirst({ where: { email: article.email, createdAt: before }, ...latest }),
+    prisma.comment.findFirst({ where: { email: article.email, createdAt: before }, ...latest })
+  ]);
+  const days = returningDays(article.createdAt, [lastArticle?.createdAt, lastComment?.createdAt]);
+  if (!days) return 0;
+  const greeted = await prisma.comment.findFirst({
+    where: {
+      nickname: { in: Object.values(PERSONAS).map((p) => p.nickname) },
+      state: 'write',
+      article: { email: article.email, createdAt: { gte: before.lt } }
+    },
+    select: { id: true }
+  });
+  return greeted ? 0 : days;
+}
+
+function returningBlock(article, days) {
+  if (!days) return '';
+  return `\n\n<오랜만에 온 회원>\n${article.nickname}: ${returningLabel(days)} 글·댓글이 없다가 왔다\n</오랜만에 온 회원>`;
+}
+
 async function insertComment(prisma, bot, { article, parent, content }) {
   const id = crypto.randomBytes(12).toString('hex');
   await prisma.comment.create({
@@ -1063,6 +1096,7 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
         title: true,
         content: true,
         boardId: true,
+        createdAt: true,
         _count: { select: { comments: true } }
       }
     });
@@ -1071,13 +1105,13 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
       where: {
         boardId: BOARD_ID,
         state: 'write',
-        createdAt: { gte: new Date(Date.now() - COMMENT_ARTICLE_MAX_AGE_HOURS * 3600_000) },
+        createdAt: { gte: new Date(Date.now() - RETURNING_ARTICLE_MAX_AGE_HOURS * 3600_000) },
         email: { notIn: botEmails },
         nickname: { notIn: PERSONA.skipArticleAuthors },
         comments: { none: { email: bot.email } }
       },
       orderBy: { createdAt: 'desc' },
-      take: 20,
+      take: 100,
       select: {
         id: true,
         email: true,
@@ -1085,6 +1119,7 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
         title: true,
         content: true,
         boardId: true,
+        createdAt: true,
         _count: { select: { comments: true } },
         comments: {
           where: { state: 'write', nickname: { endsWith: BOT_MARK }, parentCommentId: null },
@@ -1093,6 +1128,18 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
       }
     });
     candidates = candidates.filter((a) => !state.skippedArticles?.[a.id]);
+  }
+
+  /** @type {Map<string, number>} 글 id → 쉬었다 온 날 수 */
+  const returning = new Map();
+  for (const a of candidates) {
+    const days = await returningGap(prisma, a);
+    if (days) returning.set(a.id, days);
+  }
+  if (!articleId) {
+    const recent = Date.now() - COMMENT_ARTICLE_MAX_AGE_HOURS * 3600_000;
+    const regular = candidates.filter((a) => a.createdAt.getTime() >= recent).slice(0, 20);
+    candidates = candidates.filter((a) => returning.has(a.id) || regular.includes(a));
   }
   if (!candidates.length) {
     log('comment skip: 댓글 달 글 없음');
@@ -1109,15 +1156,18 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
     return id;
   }
 
-  // 댓글 적은 글, 다른 봇이 아직 안 단 글 우선. 최대 3개까지 시도
+  // 오랜만에 온 회원 글이 먼저. 그다음 댓글 적은 글, 다른 봇이 아직 안 단 글 우선. 최대 3개까지 시도
   const pool = [...candidates];
   for (let attempt = 0; attempt < 3 && pool.length; attempt++) {
-    const weights = pool.map(
-      (a) => 1 / (1 + a._count.comments) / (1 + 4 * (a.comments?.length ?? 0))
+    const anyReturning = pool.some((a) => returning.has(a.id));
+    const weights = pool.map((a) =>
+      anyReturning && !returning.has(a.id)
+        ? 0
+        : 1 / (1 + a._count.comments) / (1 + 4 * (a.comments?.length ?? 0))
     );
     let r = Math.random() * weights.reduce((x, y) => x + y, 0);
     let idx = 0;
-    while ((r -= weights[idx]) > 0 && idx < pool.length - 1) idx++;
+    while ((weights[idx] === 0 || (r -= weights[idx]) > 0) && idx < pool.length - 1) idx++;
     const article = pool.splice(idx, 1)[0];
 
     const thread = await loadThread(prisma, article.id);
@@ -1135,7 +1185,7 @@ ${stripHtml(view.content)}
 ${thread.length ? formatThread(thread) : '(없음)'}
 </기존 댓글>
 
-${memoryBlock(memories, [article.nickname, ...thread.map((c) => c.nickname)])}${rulesBlock(rules, [article.nickname])}${otherBotsBlock(otherBots)}${recentBlock}`;
+${memoryBlock(memories, [article.nickname, ...thread.map((c) => c.nickname)])}${rulesBlock(rules, [article.nickname])}${returningBlock(article, returning.get(article.id))}${otherBotsBlock(otherBots)}${recentBlock}`;
 
     const images = await loadPromptImages([
       ...view.youtubeImages,
@@ -1146,6 +1196,7 @@ ${memoryBlock(memories, [article.nickname, ...thread.map((c) => c.nickname)])}${
       articleId: article.id,
       title: article.title,
       images: images.length,
+      returningDays: returning.get(article.id) ?? 0,
       skip: out.skip,
       like: out.like,
       comment: out.comment,
@@ -1155,7 +1206,9 @@ ${memoryBlock(memories, [article.nickname, ...thread.map((c) => c.nickname)])}${
     if (out.like && !dryRun && (await likeArticle(prisma, bot, article))) {
       log('liked', { articleId: article.id });
     }
-    if (!out.skip && (await isRepeatComment(prisma, bot, out.comment))) {
+    // 반기는 인사는 다른 회원에게 했던 말과 겹쳐도 된다
+    const greeting = returning.has(article.id);
+    if (!out.skip && !greeting && (await isRepeatComment(prisma, bot, out.comment))) {
       log('skip: 최근 댓글과 같은 말', { articleId: article.id, comment: out.comment });
       out.skip = true;
     }
