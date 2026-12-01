@@ -15,7 +15,7 @@
   import { loadOptionalClientModule } from '#lib/util/loadOptionalClientModule.js';
 
   import { alarmCount } from '#lib/util/store.js';
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import BoardList from '#lib/components/board_list.svelte';
   import BilliardsReplayPlayer from '#lib/components/BilliardsReplayPlayer.svelte';
   import SeotdaReplayPlayer from '#lib/components/SeotdaReplayPlayer.svelte';
@@ -175,6 +175,7 @@
       .then((d) => {
         articleLike = d.like;
         articleLiked = d.liked;
+        void refreshBoardList();
         setTimeout(() => {
           likeAnimation = false;
         }, 600);
@@ -217,6 +218,7 @@
       console.log('📝 댓글 데이터:', d.length, '개');
       // $state 직접 업데이트
       commentData = d;
+      void refreshBoardList();
       await tick();
       if (!browser) return;
       window.dispatchEvent(new CustomEvent('dgst:normalize-mobile-layout-width'));
@@ -267,6 +269,44 @@
       alarmCount.set(0);
     }
   }
+
+  /** 아래 목록만 갱신한 결과. 다른 글로 옮기거나 load가 다시 돌면 버린다. */
+  let refreshedList = $state.raw(/** @type {Record<string, any> | null} */ (null));
+  const listData = $derived(refreshedList ? { ...data, ...refreshedList } : data);
+  let listRequestNo = 0;
+
+  $effect.pre(() => {
+    void data;
+    listRequestNo += 1;
+    refreshedList = null;
+  });
+
+  async function refreshBoardList() {
+    const requestNo = ++listRequestNo;
+    try {
+      const response = await fetch(
+        `/api/board/${boardId}/list?page=${Number(listData.pageNo) || 1}`,
+        { headers: { Accept: 'application/json' } }
+      );
+      if (!response.ok) return;
+      const body = await response.json();
+      // 늦게 온 응답과 빈 목록(DB 일시 장애)은 화면의 목록을 지우지 않는다
+      if (requestNo !== listRequestNo || !body.articles?.length) return;
+      refreshedList = { ...body, listLoadDegraded: undefined };
+    } catch {
+      // 목록은 보조 정보라 실패해도 그대로 둔다
+    }
+  }
+
+  /** 새 알림이 오면(뱃지 숫자가 늘면) 아래 목록도 같이 갱신한다 */
+  let lastAlarmCount = /** @type {number | null} */ (null);
+  $effect(() => {
+    const count = $alarmCount;
+    if (count !== null && lastAlarmCount !== null && count > lastAlarmCount) {
+      untrack(() => void refreshBoardList());
+    }
+    lastAlarmCount = count;
+  });
 
   async function list() {
     const currentPageNo = Number(pageNo) || 1;
@@ -2889,7 +2929,7 @@
 
   <!-- 목록-->
   <Row class="mt-4 shadow rounded-4 p-1 m-0">
-    <BoardList {data} {write} {boardId} session={data.session} />
+    <BoardList data={listData} {write} {boardId} session={data.session} />
   </Row>
 </main>
 
