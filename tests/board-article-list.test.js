@@ -168,6 +168,8 @@ describe('fetchBoardArticleList', () => {
     expect(result[0].content).toContain('bi-music-note-beamed');
     expect(result[0].content).toContain('bi-youtube');
     expect(result[1].content).toContain('bi-instagram');
+    for (const row of result) expect(row).not.toHaveProperty('email');
+    expect(JSON.stringify(result)).not.toContain('@example.com');
   });
 
   it('marks comment badges as new when latest non-viewer replies are newer than the viewer read time', async () => {

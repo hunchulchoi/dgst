@@ -113,7 +113,6 @@ export async function fetchBoardArticleList({ boardId, pageNo, pageUnit, created
         title: a.title,
         createdAt: a.createdAt.toISOString(),
         nickname: a.nickname,
-        email: a.email,
         read: a.reads.length,
         like: a.likes.length,
         comment: commentSummary?.count ?? 0,

@@ -227,5 +227,7 @@ describe('board article load comment shape', () => {
     ]);
     expect(result.article.comments[0]).not.toHaveProperty('isNewSinceLastRead');
     expect(result.article.comments[1]).not.toHaveProperty('isNewSinceLastRead');
+    expect(result.article.mine).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('@example.com');
   });
 });

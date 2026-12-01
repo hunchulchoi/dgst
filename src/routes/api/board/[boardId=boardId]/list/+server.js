@@ -15,9 +15,7 @@ export async function GET({ params, url, locals }) {
       pageNo,
       session?.user?.email || undefined
     );
-    // 공개 API라 글쓴이 이메일은 내보내지 않는다 (목록 화면도 쓰지 않는다)
-    const articles = payload.articles.map((article) => ({ ...article, email: undefined }));
-    return json({ ...payload, articles }, { headers: HEADERS });
+    return json(payload, { headers: HEADERS });
   } catch (err) {
     logger.error({
       message: '[board-list-refresh] failed',

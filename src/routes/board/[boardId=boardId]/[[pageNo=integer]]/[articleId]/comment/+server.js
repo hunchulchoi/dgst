@@ -13,6 +13,7 @@ import {
 import { write } from '#lib/util/fileUpload.js';
 import { isVideoAttachment } from '#lib/util/attachmentMedia.js';
 import { upsertAlarm, markAsRead, removeCommentFromAlarm } from '#lib/server/alarm/alarmService.js';
+import { forViewer } from '#lib/server/board/viewerJson.js';
 import convertToTree from '#lib/util/tree.js';
 import { checkAndLogSessionDevice } from '#lib/server/auth/checkSessionDevice.js';
 import { buildSubmitFingerprint, tryAcquireSubmitDedup } from '#lib/server/submitDedup.js';
@@ -116,15 +117,7 @@ export async function GET({ params, locals }) {
       }))
     );
 
-    const userEmail = session?.user?.email;
-    if (userEmail) {
-      commentsTree.forEach((c) => {
-        c.liked = c.likes?.includes(userEmail) ?? false;
-        delete c.likes;
-      });
-    }
-
-    return json(commentsTree);
+    return json(commentsTree.map((c) => forViewer(c, session?.user?.email)));
   } catch (err) {
     if (isHttpError(err)) throw err;
     logCommentError('[board.comment] list failed', err, {

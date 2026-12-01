@@ -2274,7 +2274,7 @@
       <Row class="mx-0">
         <!--버튼-->
         <Col class="article-toolbar text-end pe-md-3 p-xs-0 m-xs-0">
-          {#if sessionUser?.email && article.email === sessionUser.email}
+          {#if article.mine}
             <Button
               size="lg"
               color="danger"
@@ -2584,7 +2584,7 @@
                     : ''}"
                 >
                   <Col class="comment-actions text-end pe-2 m-0">
-                    {#if comment.email === sessionUser?.email}
+                    {#if comment.mine}
                       <Button
                         onclick={() => deleteComment(commentKey(comment))}
                         outline
@@ -2836,7 +2836,7 @@
       <Row class="mx-0 mb-3">
         <!--버튼-->
         <Col class="article-toolbar text-end pe-1">
-          {#if article.email === sessionUser?.email}
+          {#if article.mine}
             <Button
               size="lg"
               class="article-action-btn"

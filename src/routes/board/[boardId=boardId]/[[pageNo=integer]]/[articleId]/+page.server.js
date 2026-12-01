@@ -9,6 +9,7 @@ import { findCommentsByArticle, toCommentJson } from '#lib/server/board/commentR
 import { getBoardListPayload } from '#lib/server/boardListLoad.js';
 import { findBilliardsReplayByArticleId } from '#lib/server/billiardsReplayRepo.js';
 import { extractSeotdaReplay } from '#lib/server/seotdaReplay.js';
+import { forViewer } from '#lib/server/board/viewerJson.js';
 import convertToTree from '#lib/util/tree.js';
 
 const BOARD_COMMENT_SELECT = {
@@ -72,28 +73,19 @@ export const load = async ({ params, locals }) => {
       }))
     );
 
-    const articleJson = toArticleJson(article, commentTree.length);
-    const articleComments =
-      /** @type {Array<Record<string, unknown> & { likes?: string[]; liked?: boolean }>} */ (
-        JSON.parse(JSON.stringify(commentTree))
-      );
-    articleJson.comments = articleComments;
+    const articleJson = {
+      ...forViewer(
+        { ...toArticleJson(article, commentTree.length), likes: article.likes },
+        viewerId
+      ),
+      comments: /** @type {Array<Record<string, unknown>>} */ (
+        JSON.parse(JSON.stringify(commentTree.map((c) => forViewer(c, viewerId))))
+      )
+    };
 
     const insta =
       articleJson.content.includes('<div data-oembed-url=') &&
       article.content.includes('instagram.com');
-
-    if (session?.user?.email) {
-      const userEmail = session.user.email;
-      articleJson.liked = article.likes.includes(userEmail);
-
-      articleComments.forEach(
-        /** @param {{ likes?: string[], liked?: boolean }} comment */ (comment) => {
-          comment.liked = comment.likes?.includes(userEmail) ?? false;
-          delete comment.likes;
-        }
-      );
-    }
 
     /** @param {string | null | undefined} str @param {number} [maxLen=200] */
     const safeText = (str, maxLen = 200) => {
