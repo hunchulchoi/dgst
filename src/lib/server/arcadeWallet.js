@@ -440,24 +440,39 @@ export async function resolveArcadeOops(email, nickname, sourceGame) {
   return { balance, oopsInfo: balance >= ARCADE_MIN_PLAY_BALANCE ? null : { remainingMs: 0 } };
 }
 
+/**
+ * 지갑별 마지막 게임 1건. Prisma의 관계 `take: 1`은 전체 이력을 가져와 메모리에서 고르므로 직접 조회한다.
+ * @param {string[]} walletIds
+ * @returns {Promise<Map<string, { game: string, createdAt: Date }>>}
+ */
+async function findLatestArcadeActivity(walletIds) {
+  if (walletIds.length === 0) return new Map();
+  /** @type {Array<{ walletId: string, game: string, createdAt: Date }>} */
+  const rows = await getPrisma().$queryRaw`
+    SELECT w.id AS "walletId", l.game, l.created_at AS "createdAt"
+    FROM unnest(${walletIds}::text[]) AS w(id)
+    CROSS JOIN LATERAL (
+      SELECT game, created_at
+      FROM arcade_ledger
+      WHERE wallet_id = w.id AND game = ANY(${ARCADE_GAMES}::text[])
+      ORDER BY created_at DESC
+      LIMIT 1
+    ) l
+  `;
+  return new Map(rows.map(({ walletId, game, createdAt }) => [walletId, { game, createdAt }]));
+}
+
 /** @param {number} [limit] */
 export async function getArcadeRank(limit = 10) {
   const rows = await getPrisma().arcadeWallet.findMany({
     where: { balance: { gt: 0 } },
     orderBy: [{ balance: 'desc' }, { createdAt: 'asc' }],
-    take: limit,
-    include: {
-      ledgers: {
-        where: { game: { in: ARCADE_GAMES } },
-        orderBy: { createdAt: 'desc' },
-        take: 1,
-        select: { game: true, createdAt: true }
-      }
-    }
+    take: limit
   });
+  const latestActivities = await findLatestArcadeActivity(rows.map((row) => row.id));
   return attachGameProfilePhotos(
     rows.map((row) => {
-      const latestActivity = row.ledgers[0];
+      const latestActivity = latestActivities.get(row.id);
       return {
         email: row.email,
         _id: row.email,
