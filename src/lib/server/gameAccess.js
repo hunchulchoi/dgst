@@ -4,7 +4,8 @@ import { isLocalGameSmokeSessionEnabled } from '#lib/server/localGameSmokeSessio
 import { isGameNoticeOpen } from '#lib/util/gameNoticePeriod.js';
 
 /**
- * 게임 페이지와 게임 API인지. 자유게시판 폭죽 데이터(/games/celebrations)는 게임이 아니다.
+ * 게임 페이지와 게임 API인지. 자유게시판 폭죽 데이터(/games/celebrations)는 막지 않고
+ * 그 경로 안에서 신청한 회원에게만 내용을 준다.
  * @param {string | null | undefined} routeId
  */
 export function isGameRoute(routeId) {
