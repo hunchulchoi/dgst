@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { describeYoutube, youtubeIdFromUrl, youtubeIds } from '../src/lib/server/mcp/botYoutube.js';
+import {
+  buildGeminiYoutubeParts,
+  describeYoutube,
+  GEMINI_YOUTUBE_FPS,
+  GEMINI_YOUTUBE_MAX_SECONDS,
+  youtubeIdFromUrl,
+  youtubeIds,
+  youtubeWatchUrl
+} from '../src/lib/server/mcp/botYoutube.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -40,5 +48,23 @@ describe('bot youtube', () => {
         info: { id: 'AbizqujZr90', title: '인스타360 리뷰', channel: '코왕' }
       }
     ]);
+  });
+
+  it('builds Gemini YouTube fileData parts with duration and fps caps', () => {
+    const url = youtubeWatchUrl('AbizqujZr90');
+    expect(url).toBe('https://www.youtube.com/watch?v=AbizqujZr90');
+    expect(buildGeminiYoutubeParts([{ url, label: '유튜브 1 ("인스타360 리뷰" - 코왕)' }])).toEqual(
+      [
+        { text: '첨부 유튜브 영상 1: 유튜브 1 ("인스타360 리뷰" - 코왕)' },
+        {
+          fileData: { fileUri: 'https://www.youtube.com/watch?v=AbizqujZr90' },
+          videoMetadata: {
+            endOffset: `${GEMINI_YOUTUBE_MAX_SECONDS}s`,
+            fps: GEMINI_YOUTUBE_FPS
+          }
+        }
+      ]
+    );
+    expect(buildGeminiYoutubeParts([])).toEqual([]);
   });
 });

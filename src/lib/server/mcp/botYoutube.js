@@ -46,7 +46,32 @@ export function youtubeIds(html) {
 }
 
 /** @param {string} id */
+export const youtubeWatchUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
+
+/** @param {string} id */
 export const youtubeThumbUrl = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+
+export const GEMINI_YOUTUBE_MAX_SECONDS = 600;
+export const GEMINI_YOUTUBE_FPS = 0.5;
+
+/**
+ * Gemini generateContent contents[].parts 에 넣을 유튜브 영상 파트 생성.
+ * 앞부분 maxSeconds 초까지만 낮은 fps로 읽어 토큰·지연을 제한한다.
+ * @param {{ url: string, label: string }[]} videos
+ * @param {{ maxSeconds?: number, fps?: number }} [options]
+ */
+export function buildGeminiYoutubeParts(
+  videos,
+  { maxSeconds = GEMINI_YOUTUBE_MAX_SECONDS, fps = GEMINI_YOUTUBE_FPS } = {}
+) {
+  return (videos ?? []).flatMap((v, i) => [
+    { text: `첨부 유튜브 영상 ${i + 1}: ${v.label}` },
+    {
+      fileData: { fileUri: v.url },
+      videoMetadata: { endOffset: `${maxSeconds}s`, fps }
+    }
+  ]);
+}
 
 /**
  * 제목과 채널명. 실패하면 null (비공개·삭제 영상 등).
