@@ -162,3 +162,55 @@ function resolveUrl(url, baseUrl) {
     return url;
   }
 }
+
+const YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be'
+]);
+
+/**
+ * @param {string} url
+ * @returns {boolean}
+ */
+export function isYouTubeUrl(url) {
+  try {
+    return YOUTUBE_HOSTS.has(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * YouTube page responses carry headers larger than Node's fetch accepts, so
+ * the title comes from YouTube's oEmbed endpoint instead.
+ * @param {string} url
+ * @returns {string}
+ */
+export function youTubeOEmbedUrl(url) {
+  return `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`;
+}
+
+/**
+ * @param {{ title?: unknown; author_name?: unknown; thumbnail_url?: unknown; provider_name?: unknown }} data
+ * @param {string} url
+ * @returns {{ title: string; description: string; image: string; url: string; siteName: string; favicon: string } | null}
+ */
+export function ogFromYouTubeOEmbed(data, url) {
+  const title = typeof data?.title === 'string' ? data.title.trim() : '';
+  if (!title) return null;
+  const author = typeof data.author_name === 'string' ? data.author_name.trim() : '';
+  const image = typeof data.thumbnail_url === 'string' ? data.thumbnail_url : '';
+  const siteName =
+    typeof data.provider_name === 'string' && data.provider_name ? data.provider_name : 'YouTube';
+  return {
+    title,
+    description: author.substring(0, 50),
+    image: image.startsWith('https://') ? image : '',
+    url,
+    siteName,
+    favicon: ''
+  };
+}

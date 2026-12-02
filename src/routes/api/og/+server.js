@@ -1,7 +1,13 @@
 import { error, json } from '@sveltejs/kit';
 import { assertSafeFetchUrl } from '#lib/server/fetchUrlSafety.js';
 import { getJson, setJson } from '#lib/server/cache/pgCache.js';
-import { decodeOgTextFields, parseOpenGraphData } from '#lib/server/ogMetadata.js';
+import {
+  decodeOgTextFields,
+  isYouTubeUrl,
+  ogFromYouTubeOEmbed,
+  parseOpenGraphData,
+  youTubeOEmbedUrl
+} from '#lib/server/ogMetadata.js';
 
 const OG_NS = 'og';
 import logger from '#lib/util/logger.js';
@@ -79,6 +85,18 @@ async function fetchOGData(targetUrl) {
     console.error(`🚨 pgCache 조회 실패 (${safeUrl}):`, err);
   }
 
+  if (isYouTubeUrl(safeUrl)) {
+    const ogData = await fetchYouTubeOEmbed(safeUrl);
+    if (ogData) {
+      try {
+        await setJson(cacheKey, ogData, 10800, OG_NS);
+      } catch (cacheError) {
+        console.error(`🚨 pgCache 저장 실패 (${safeUrl}):`, cacheError);
+      }
+      return json(ogData);
+    }
+  }
+
   try {
     // 타겟 URL에서 HTML 가져오기
     const response = await fetch(safeUrl, {
@@ -132,5 +150,24 @@ async function fetchOGData(targetUrl) {
         favicon: ''
       })
     );
+  }
+}
+
+/**
+ * @param {string} url
+ */
+async function fetchYouTubeOEmbed(url) {
+  try {
+    const response = await fetch(youTubeOEmbedUrl(url), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(3000)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const ogData = ogFromYouTubeOEmbed(await response.json(), url);
+    return ogData ? decodeOgTextFields(ogData) : null;
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    console.error(`YouTube oEmbed 가져오기 실패 (${url}):`, errorMessage);
+    return null;
   }
 }
