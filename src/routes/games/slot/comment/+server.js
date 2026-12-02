@@ -2,6 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import { getPrisma } from '#lib/database/prisma.js';
 import { markAsRead, upsertAlarm } from '#lib/server/alarm/alarmService.js';
 import { createComment, findCommentById, toCommentJson } from '#lib/server/board/commentRepo.js';
+import { forViewer } from '#lib/server/board/viewerJson.js';
 import convertToTree from '#lib/util/tree.js';
 import { checkAndLogSessionDevice } from '#lib/server/auth/checkSessionDevice.js';
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
@@ -165,26 +166,18 @@ export async function GET(event) {
       }
     }
 
-    const pagedComments = commentsTree.slice(startIndex, endIndex);
+    const pagedComments = commentsTree
+      .slice(startIndex, endIndex)
+      .map((comment) => forViewer(comment, email));
     const hasMore = endIndex < commentsTree.length;
 
-    // 좋아요 여부 표시 및 알림 읽음 처리
+    // 알림 읽음 처리
     if (email) {
-      pagedComments.forEach((c) => {
-        c.liked = c.likes?.includes(email) || false;
-        delete c.likes;
-      });
-
-      // 알림 읽음 처리
       const targetAlarmId =
         alarmId === gameArticle.articleId || alarmId.startsWith(`${gameArticle.articleId}_`)
           ? alarmId
           : gameArticle.articleId;
       await markAsRead(email, targetAlarmId);
-    } else {
-      pagedComments.forEach((c) => {
-        delete c.likes;
-      });
     }
 
     return json({
@@ -363,7 +356,7 @@ export async function POST(event) {
 
     return json({
       success: true,
-      comment: toCommentJson(comment),
+      comment: forViewer(toCommentJson(comment), email),
       rewardGiven,
       rewardBalance
     });

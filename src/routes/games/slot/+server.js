@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { publicRank } from '#lib/server/publicRank.js';
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
 import { getTodaySlotStats } from '#lib/server/slotStats.js';
 import {
@@ -157,7 +158,7 @@ export async function GET(event) {
 
   if (event.url.searchParams.get('rank')) {
     return json(
-      { ...payload, rank: await getArcadeRank(10) },
+      { ...payload, rank: publicRank(await getArcadeRank(10), email) },
       { headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
   }

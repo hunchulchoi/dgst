@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { publicRank } from '#lib/server/publicRank.js';
 import { getPrisma } from '#lib/database/prisma.js';
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
 import { getTodayBilliardsStats } from '#lib/server/gameBilliardsStats.js';
@@ -79,7 +80,7 @@ export async function GET(event) {
       getTodayBilliardsStats(mode)
     ]);
 
-    return json({ rank, myBest, todayStats, mode });
+    return json({ rank: publicRank(rank, email), myBest, todayStats, mode });
   }
 
   return json({ success: true, mode });

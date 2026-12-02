@@ -15,7 +15,8 @@
   type Step = 'pick' | 'npc-pick' | 'bet' | 'call' | 'playing' | 'revealing' | 'result';
 
   interface RankRow {
-    email: string;
+    _id: string;
+    mine: boolean;
     nickname: string;
     balance: number;
     lastGame?: string | null;
@@ -83,7 +84,7 @@
   let commentContent = $state('');
   let commentsLoading = $state(false);
   let commentSubmitting = $state(false);
-  let leaderEmail = $state<string | null>(untrack(() => data.rank?.[0]?.email ?? null));
+  let leaderId = $state<string | null>(untrack(() => data.rank?.[0]?._id ?? null));
   let leaderCelebration = $state<{ nickname: string } | null>(null);
   let leaderTimer: ReturnType<typeof setTimeout> | null = null;
   let rankPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -317,12 +318,12 @@
       if (Number.isFinite(Number(body.balance))) balance = Number(body.balance);
       const nextRank = (body.rank ?? rank) as RankRow[];
       const nextLeader = nextRank[0] ?? null;
-      if (leaderEmail && nextLeader && nextLeader.email !== leaderEmail) {
+      if (leaderId && nextLeader && nextLeader._id !== leaderId) {
         leaderCelebration = { nickname: nextLeader.nickname };
         if (leaderTimer) clearTimeout(leaderTimer);
         leaderTimer = setTimeout(() => (leaderCelebration = null), 4500);
       }
-      leaderEmail = nextLeader?.email ?? leaderEmail;
+      leaderId = nextLeader?._id ?? leaderId;
       rank = nextRank;
       todayStats = body.todayStats ?? todayStats;
     } catch {
@@ -703,14 +704,14 @@
           </div>
         </div>
         {#if rank.length}<ol class="ranking ranking-horizontal">
-            {#each rank as row, index (row.email)}
+            {#each rank as row, index (row._id)}
               <GameRankingRow
                 {index}
                 nickname={row.nickname}
                 photo={row.photo}
                 score={formatNumber(row.balance)}
                 meta={formatRankMeta(row)}
-                current={row.email === data.session?.user?.email}
+                current={row.mine}
               />
             {/each}
           </ol>{:else}<p class="empty">첫 순위의 주인공이 되어 보세요.</p>{/if}

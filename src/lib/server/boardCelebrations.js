@@ -268,7 +268,7 @@ export async function rank1Sudoku() {
 }
 
 /**
- * @param {{ nickname: string; balance: number; email: string; game: string }} row
+ * @param {{ nickname: string; balance: number; game: string }} row
  * @param {Date | string} createdAt
  * @param {string} id
  * @returns {BoardCelebration | null}
@@ -293,13 +293,12 @@ function arcadeRank1Celebration(row, createdAt, id) {
  * @returns {Promise<BoardCelebration | null>}
  */
 async function rank1Arcade() {
-  /** @type {Array<{ nickname: string; balance: number; createdAt: Date; email: string; game: string }>} */
+  /** @type {Array<{ nickname: string; balance: number; createdAt: Date; game: string }>} */
   const rows = await getPrisma().$queryRaw`
     SELECT
       nickname,
       balance,
       created_at AS "createdAt",
-      email,
       game
     FROM arcade_ledger
     WHERE kind = 'leader-change'
@@ -309,11 +308,8 @@ async function rank1Arcade() {
   if (rows.length && withinWindow(rows[0].createdAt)) {
     const at = normalizeToIsoString(rows[0].createdAt);
     if (!at) return null;
-    return arcadeRank1Celebration(
-      rows[0],
-      rows[0].createdAt,
-      `rank1:arcade:${rows[0].email}:${at}`
-    );
+    // The id is public; keep member emails out of it.
+    return arcadeRank1Celebration(rows[0], rows[0].createdAt, `rank1:arcade:${at}`);
   }
 
   return null;
@@ -325,9 +321,9 @@ async function rank1Arcade() {
  */
 export async function rank1SsamchiBootstrap() {
   if (!withinWindow(SSAMCHI_RANK1_BOOTSTRAP_AT)) return null;
-  /** @type {Array<{ email: string; nickname: string; balance: number }>} */
+  /** @type {Array<{ nickname: string; balance: number }>} */
   const rows = await getPrisma().$queryRaw`
-    SELECT email, nickname, balance
+    SELECT nickname, balance
     FROM (
       SELECT email, nickname, balance,
         ROW_NUMBER() OVER (PARTITION BY email ORDER BY created_at DESC) AS rn,
@@ -343,7 +339,7 @@ export async function rank1SsamchiBootstrap() {
   if (!leader) return null;
   const at = SSAMCHI_RANK1_BOOTSTRAP_AT.toISOString();
   return {
-    id: `rank1:ssamchi:bootstrap-20260718:${leader.email}`,
+    id: 'rank1:ssamchi:bootstrap-20260718',
     kind: 'rank1',
     game: 'ssamchi',
     label: '짤짤이 1등',

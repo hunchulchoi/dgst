@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { publicRank } from '#lib/server/publicRank.js';
 import { checkRateLimit } from '#lib/server/apiRateLimit.js';
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
 import {
@@ -119,7 +120,7 @@ export async function GET(event) {
     const round = getRound(user.email);
     return json({
       balance,
-      rank,
+      rank: publicRank(rank, user.email),
       round: round ? publicOf(round) : null,
       oopsInfo,
       todayStats

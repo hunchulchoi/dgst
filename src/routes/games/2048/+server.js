@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { publicRank } from '#lib/server/publicRank.js';
 import { getPrisma } from '#lib/database/prisma.js';
 import { getToday2048Stats } from '#lib/server/game2048Stats.js';
 import { attachGameProfilePhotos } from '#lib/server/gameProfilePhotos.js';
@@ -54,7 +55,7 @@ export async function GET(event) {
       getToday2048Stats()
     ]);
     return json(
-      { rank, myBest: myDocResult, todayStats },
+      { rank: publicRank(rank, email), myBest: myDocResult, todayStats },
       { headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
   }

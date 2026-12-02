@@ -1,4 +1,5 @@
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
+import { publicRank } from '#lib/server/publicRank.js';
 import {
   ensureSeotdaBalance,
   getSeotdaRank,
@@ -38,7 +39,7 @@ export async function load(event) {
       balance = resolved.balance;
       oopsInfo = resolved.oopsInfo;
     }
-    const rank = await getSeotdaRank(10);
+    const rank = publicRank(await getSeotdaRank(10), email);
     const round = getRound(email);
     return {
       session,

@@ -73,7 +73,13 @@ describe('slot comment route', () => {
     });
     commentRepo.findCommentById.mockResolvedValue(parentComment);
     commentRepo.createComment.mockResolvedValue(createdComment);
-    commentRepo.toCommentJson.mockReturnValue({ id: 'reply-1', content: 'reply body' });
+    commentRepo.toCommentJson.mockReturnValue({
+      id: 'reply-1',
+      email: 'reply@example.com',
+      modifiedEmail: null,
+      likes: [],
+      content: 'reply body'
+    });
 
     const formData = new FormData();
     formData.set('content', 'reply body');
@@ -91,7 +97,7 @@ describe('slot comment route', () => {
 
     await expect(response.json()).resolves.toEqual({
       success: true,
-      comment: { id: 'reply-1', content: 'reply body' },
+      comment: { id: 'reply-1', content: 'reply body', mine: true, liked: false },
       rewardGiven: true,
       rewardBalance: 600
     });
@@ -123,6 +129,43 @@ describe('slot comment route', () => {
         newCommentId: 'reply-1'
       })
     );
+  });
+
+  it.each([
+    ['writer@example.com', { mine: true, liked: false }],
+    ['fan@example.com', { mine: false, liked: true }],
+    [null, { mine: false, liked: false }]
+  ])('lists comments for %s without member emails', async (viewer, flags) => {
+    const row = {
+      id: 'comment-1',
+      email: 'writer@example.com',
+      modifiedEmail: 'writer@example.com',
+      likes: ['fan@example.com'],
+      nickname: 'writer',
+      content: 'hello',
+      depth: 1,
+      state: 'write',
+      parentCommentId: null,
+      createdAt: new Date()
+    };
+    prismaModule.getPrisma.mockReturnValue({
+      comment: { findMany: vi.fn().mockResolvedValue([row]) },
+      user: { findMany: vi.fn().mockResolvedValue([]) }
+    });
+    commentRepo.toCommentJson.mockImplementation((c) => ({ ...c, _id: c.id }));
+
+    const { GET } = await import('../src/routes/games/slot/comment/+server.js');
+    const response = await GET({
+      setHeaders: vi.fn(),
+      url: new URL('http://localhost/games/slot/comment'),
+      locals: { auth: vi.fn().mockResolvedValue(viewer ? { user: { email: viewer } } : null) }
+    });
+    const body = await response.json();
+
+    expect(body.comments).toHaveLength(1);
+    expect(body.comments[0]).toMatchObject({ id: 'comment-1', content: 'hello', ...flags });
+    expect(JSON.stringify(body)).not.toContain('@example.com');
+    if (viewer) expect(alarmService.markAsRead).toHaveBeenCalledWith(viewer, 'slot');
   });
 
   it('rewards an automatic seotda game-result reply and returns the updated balance', async () => {

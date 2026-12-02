@@ -1,4 +1,5 @@
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
+import { publicRank } from '#lib/server/publicRank.js';
 import {
   ensureSsamchiBalance,
   getSsamchiHost,
@@ -25,5 +26,5 @@ export async function load(event) {
     getSsamchiRank(10).catch(() => []),
     getSsamchiHost(email)
   ]);
-  return { session, rank, todayStats, host, ...state };
+  return { session, rank: publicRank(rank, email), todayStats, host, ...state };
 }

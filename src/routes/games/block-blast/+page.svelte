@@ -19,7 +19,7 @@
 
   let { data }: { data: PageData } = $props();
   const isLoggedIn = $derived(!!data.session?.user?.email);
-  type Ranking = { _id: string; nickname: string; score: number; photo?: string };
+  type Ranking = { _id: string; mine: boolean; nickname: string; score: number; photo?: string };
   let rank = $state<Ranking[]>([]);
   let myBest = $state<number | null>(null);
   let rankLoading = $state(false);
@@ -108,7 +108,7 @@
       const leader = rank[0];
       if (
         newScore &&
-        leader?._id === data.session?.user?.email &&
+        leader?.mine &&
         leader.score === newScore &&
         (previousLeader?._id !== leader._id || newScore > previousLeader.score)
       ) {
@@ -445,7 +445,7 @@
                 nickname={player.nickname}
                 photo={player.photo}
                 score={player.score.toLocaleString()}
-                current={player._id === data.session?.user?.email}
+                current={player.mine}
               />
             {/each}
           </ol>

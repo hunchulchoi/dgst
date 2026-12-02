@@ -240,7 +240,7 @@ export async function writeSeotdaLeaderPromotion(leader) {
 }
 
 /**
- * @returns {Promise<Array<{ nickname: string; balance: number; email: string; updatedAt: string | null }>>}
+ * @returns {Promise<Array<{ _id: string; nickname: string; balance: number; email: string; updatedAt: string | null }>>}
  */
 export async function getSeotdaRank(limit = 10) {
   try {

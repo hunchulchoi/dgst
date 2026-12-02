@@ -1,4 +1,5 @@
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
+import { publicRank } from '#lib/server/publicRank.js';
 import {
   ensureMedalJankenBalance,
   getMedalJankenRank,
@@ -25,5 +26,5 @@ export async function load(event) {
     getMedalJankenRank(10).catch(() => []),
     getTodayMedalJankenStats().catch(() => ({ hands: 0, users: 0 }))
   ]);
-  return { session, balance, rank, todayStats };
+  return { session, balance, rank: publicRank(rank, email), todayStats };
 }

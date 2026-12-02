@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { publicRank } from '#lib/server/publicRank.js';
 import { checkRateLimit } from '#lib/server/apiRateLimit.js';
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
 import {
@@ -51,7 +52,7 @@ export async function GET(event) {
     getTodaySsamchiStats(),
     getSsamchiHost(user.email)
   ]);
-  return json({ ...state, rank, todayStats, host });
+  return json({ ...state, rank: publicRank(rank, user.email), todayStats, host });
 }
 
 /** @param {import('@sveltejs/kit').RequestEvent} event */

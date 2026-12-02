@@ -73,7 +73,8 @@ describe('Block Blast ranking API', () => {
       .mockResolvedValueOnce([{ score: 480, createdAt: date }]);
     const response = await GET(event());
     const result = await response.json();
-    expect(result.rank[0]).toMatchObject({ _id: 'player@example.test', score: 480 });
+    expect(result.rank[0]).toMatchObject({ mine: true, score: 480 });
+    expect(JSON.stringify(result)).not.toContain('@example.test');
     expect(result.myBest).toEqual({ score: 480, createdAt: date.toISOString() });
     expect(response.headers.get('Cache-Control')).toContain('no-store');
     expect(mocks.query.mock.calls[0][1]).toBe('block-blast');

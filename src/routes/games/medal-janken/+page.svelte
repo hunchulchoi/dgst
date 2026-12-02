@@ -10,7 +10,8 @@
   import { buildMedalJankenResultComment } from './medalJankenComments.js';
 
   type RankRow = {
-    email: string;
+    _id: string;
+    mine: boolean;
     nickname: string;
     balance: number;
     lastGame?: string | null;
@@ -48,7 +49,6 @@
   let commentRefreshToken = $state(0);
 
   const loggedIn = $derived(Boolean(data.session?.user?.email));
-  const currentEmail = $derived(data.session?.user?.email ?? '');
 
   function formatNumber(value: number) {
     return new Intl.NumberFormat('ko-KR').format(value);
@@ -260,14 +260,14 @@
         </div>
         {#if rank.length}
           <ol class="ranking-list">
-            {#each rank as row, index (row.email)}
+            {#each rank as row, index (row._id)}
               <GameRankingRow
                 {index}
                 nickname={row.nickname}
                 photo={row.photo}
                 score={`${formatNumber(row.balance)}개`}
                 meta={formatRankMeta(row)}
-                current={row.email === currentEmail}
+                current={row.mine}
               />
             {/each}
           </ol>

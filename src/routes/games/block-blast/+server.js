@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { publicRank } from '#lib/server/publicRank.js';
 import { z } from 'zod';
 import { getPrisma } from '#lib/database/prisma.js';
 import { attachGameProfilePhotos } from '#lib/server/gameProfilePhotos.js';
@@ -61,7 +62,7 @@ export async function GET(event) {
         createdAt: normalizeToIsoString(mine[0].createdAt)
       }
     : null;
-  return json({ rank, myBest }, { headers });
+  return json({ rank: publicRank(rank, email), myBest }, { headers });
 }
 
 /** @param {import('./$types').RequestEvent} event */

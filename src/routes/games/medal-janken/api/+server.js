@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { publicRank } from '#lib/server/publicRank.js';
 import { checkRateLimit } from '#lib/server/apiRateLimit.js';
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
 import {
@@ -61,7 +62,7 @@ export async function GET(event) {
     getMedalJankenRank(10),
     getTodayMedalJankenStats()
   ]);
-  return json({ balance, rank, todayStats });
+  return json({ balance, rank: publicRank(rank, user.email), todayStats });
 }
 
 export async function PUT(event) {
@@ -139,7 +140,7 @@ export async function PUT(event) {
       outcome,
       payout,
       delta,
-      rank,
+      rank: publicRank(rank, user.email),
       todayStats
     });
   } catch (cause) {
@@ -242,7 +243,7 @@ export async function POST(event) {
       multiplier,
       payout,
       delta,
-      rank,
+      rank: publicRank(rank, user.email),
       todayStats,
       smoke: user.smoke
     });

@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { publicRank } from '#lib/server/publicRank.js';
 import { error, json } from '@sveltejs/kit';
 import { getPrisma } from '#lib/database/prisma.js';
 import { getGameSession, isLocalGameSmokeSession } from '#lib/server/localGameSmokeSession.js';
@@ -89,7 +90,7 @@ export async function GET(event) {
     ]);
 
     return json(
-      { rank, myBest, todayStats, difficulty },
+      { rank: publicRank(rank, email), myBest, todayStats, difficulty },
       { headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
   }

@@ -89,13 +89,14 @@ test.describe('with the local game smoke session', () => {
           await route.fulfill({ json: { success: true, score: storedScore } });
         }
       } else if (new URL(request.url()).searchParams.has('rank')) {
-        const rival = { _id: 'rival@example.test', nickname: '라이벌', score: 100 };
+        const rival = { _id: 'rival-key', mine: false, nickname: '라이벌', score: 100 };
         await route.fulfill({
           json: {
             rank: storedScore
               ? [
                   {
-                    _id: 'local-game-smoke@dgst.local',
+                    _id: 'my-key',
+                    mine: true,
                     nickname: '로컬스모크',
                     score: storedScore
                   },

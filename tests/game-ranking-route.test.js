@@ -54,6 +54,8 @@ vi.mock('#lib/server/gameBilliardsStats.js', () => statsBilliards);
 vi.mock('#lib/server/slotStats.js', () => slotStats);
 vi.mock('#lib/server/arcadeWallet.js', () => arcadeWallet);
 
+const MEMBER_KEY = /^[\w-]{16}$/;
+
 describe('game ranking routes', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -101,7 +103,8 @@ describe('game ranking routes', () => {
 
     expect(body.rank).toEqual([
       {
-        _id: 'winner@example.com',
+        _id: expect.stringMatching(MEMBER_KEY),
+        mine: false,
         nickname: 'winner',
         score: 1300,
         createdAt: '2026-06-10T12:00:00.000Z'
@@ -176,7 +179,8 @@ describe('game ranking routes', () => {
     const body = await response.json();
 
     expect(body.rank[0]).toEqual({
-      _id: 'melon@example.com',
+      _id: expect.stringMatching(MEMBER_KEY),
+      mine: false,
       nickname: 'melon',
       score: 2048,
       createdAt: '2026-06-09T12:00:00.000Z'
@@ -221,7 +225,8 @@ describe('game ranking routes', () => {
     const body = await response.json();
 
     expect(body.rank[0]).toEqual({
-      _id: 'sweeper@example.com',
+      _id: expect.stringMatching(MEMBER_KEY),
+      mine: false,
       nickname: 'sweeper',
       time: 42,
       createdAt: '2026-06-08T12:00:00.000Z'
@@ -262,7 +267,8 @@ describe('game ranking routes', () => {
     const body = await response.json();
 
     expect(body.rank[0]).toEqual({
-      _id: 'sudoku@example.com',
+      _id: expect.stringMatching(MEMBER_KEY),
+      mine: false,
       nickname: 'sudoku',
       difficulty: 'normal',
       seconds: 180,
@@ -315,7 +321,8 @@ describe('game ranking routes', () => {
     const body = await response.json();
 
     expect(body.rank[0]).toEqual({
-      _id: 'billiards@example.com',
+      _id: expect.stringMatching(MEMBER_KEY),
+      mine: false,
       nickname: 'billiards',
       mode: 'four-ball',
       score: 7,
@@ -447,8 +454,8 @@ describe('game ranking routes', () => {
 
     expect(body.balanceUpdatedAt).toBe('2026-06-12T12:00:00.000Z');
     expect(body.rank[0]).toEqual({
-      email: 'slot@example.com',
-      _id: 'slot@example.com',
+      _id: expect.stringMatching(MEMBER_KEY),
+      mine: false,
       nickname: 'slotter',
       balance: 1300,
       lastGame: 'slot',
@@ -496,7 +503,8 @@ describe('game ranking routes', () => {
 
     expect(body.rank).toEqual([
       {
-        _id: 'tetris@example.com',
+        _id: expect.stringMatching(MEMBER_KEY),
+        mine: false,
         nickname: 'block',
         score: 4200,
         stage: 10,
@@ -570,7 +578,8 @@ describe('game ranking routes', () => {
 
     expect(body.rank).toEqual([
       {
-        _id: 'breakout@example.com',
+        _id: expect.stringMatching(MEMBER_KEY),
+        mine: false,
         nickname: 'paddle',
         score: 8500,
         stage: 10,

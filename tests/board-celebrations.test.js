@@ -26,16 +26,14 @@ describe('board celebrations', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-18T14:00:00.000Z'));
     prismaModule.getPrisma.mockReturnValue({
-      $queryRaw: vi
-        .fn()
-        .mockResolvedValue([{ email: 'leader@example.com', nickname: '구슬왕', balance: 4321 }])
+      $queryRaw: vi.fn().mockResolvedValue([{ nickname: '구슬왕', balance: 4321 }])
     });
 
     const { rank1SsamchiBootstrap } = await import('../src/lib/server/boardCelebrations.js');
     const celebration = await rank1SsamchiBootstrap();
 
     expect(celebration).toMatchObject({
-      id: 'rank1:ssamchi:bootstrap-20260718:leader@example.com',
+      id: 'rank1:ssamchi:bootstrap-20260718',
       game: 'ssamchi',
       label: '짤짤이 1등',
       nickname: '구슬왕',
@@ -46,6 +44,12 @@ describe('board celebrations', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.resetAllMocks();
+  });
+
+  it('keeps member emails out of the public celebration data', () => {
+    const source = readFileSync('src/lib/server/boardCelebrations.js', 'utf8');
+    expect(source).not.toMatch(/id:[^\n]*email/);
+    expect(source).not.toMatch(/`[^`\n]*\$\{[^}]*\.email\}/);
   });
 
   it('returns a separate recent rank-one celebration for every sudoku difficulty', async () => {
