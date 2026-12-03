@@ -4,6 +4,8 @@ set -uo pipefail
 PROJECT_DIR="${DGST_NPM_AUDIT_PROJECT_DIR:-/mnt/dgst/src/dgstv2}"
 PROM_DIR="${DGST_NPM_AUDIT_PROM_DIR:-/mnt/dgst/conf/lpg-stack/node-exporter-textfile}"
 PROM_FILE="${PROM_DIR}/npm_audit.prom"
+# Full JSON report for the hermes-ops investigation tools (npm_audit_report).
+DETAIL_FILE="${DGST_NPM_AUDIT_DETAIL_FILE:-/mnt/dgst/volume/xfs_data/logs/backups/npm-audit-latest.json}"
 START_TS=$(date +%s)
 
 log() {
@@ -94,6 +96,14 @@ NODE
 then
   chmod 0644 "${prom_tmp}"
   mv -f "${prom_tmp}" "${PROM_FILE}"
+  if mkdir -p "$(dirname "${DETAIL_FILE}")" &&
+    cp "${audit_json}" "${DETAIL_FILE}.tmp" &&
+    chmod 0644 "${DETAIL_FILE}.tmp" &&
+    mv -f "${DETAIL_FILE}.tmp" "${DETAIL_FILE}"; then
+    :
+  else
+    log "WARN: npm audit 상세 보고서 저장 실패: ${DETAIL_FILE}"
+  fi
   log "npm audit 완료: exit=${audit_exit}, metric=${PROM_FILE}, duration=${DURATION}s"
   exit 0
 fi
