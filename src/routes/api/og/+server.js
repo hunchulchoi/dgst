@@ -95,6 +95,8 @@ async function fetchOGData(targetUrl) {
       }
       return json(ogData);
     }
+    // YouTube 페이지 HTML은 응답 헤더가 커서 Node fetch가 항상 실패하므로 바로 폴백
+    return json(fallbackOgData(safeUrl));
   }
 
   try {
@@ -135,39 +137,61 @@ async function fetchOGData(targetUrl) {
     console.error(`OG 데이터 가져오기 실패 (${safeUrl}):`, errorMessage);
 
     // 에러 발생 시 500 대신 기본 폴백 데이터를 반환하도록 수정 (의도적인 봇 차단 등 방어)
-    let hostname = safeUrl;
-    try {
-      hostname = new URL(safeUrl).hostname;
-    } catch {}
-
-    return json(
-      decodeOgTextFields({
-        title: hostname,
-        description: '',
-        image: '',
-        url: safeUrl,
-        siteName: hostname,
-        favicon: ''
-      })
-    );
+    return json(fallbackOgData(safeUrl));
   }
 }
+
+/**
+ * 외부 사이트를 못 읽었을 때의 폴백. fallback 표시가 있으면 에디터는 글 제목을 덮어쓰지 않는다.
+ * @param {string} safeUrl
+ */
+function fallbackOgData(safeUrl) {
+  let hostname = safeUrl;
+  try {
+    hostname = new URL(safeUrl).hostname;
+  } catch {}
+
+  return {
+    ...decodeOgTextFields({
+      title: hostname,
+      description: '',
+      image: '',
+      url: safeUrl,
+      siteName: hostname,
+      favicon: ''
+    }),
+    fallback: true
+  };
+}
+
+const YOUTUBE_OEMBED_ATTEMPTS = 2;
+const YOUTUBE_OEMBED_TIMEOUT_MS = 4000;
 
 /**
  * @param {string} url
  */
 async function fetchYouTubeOEmbed(url) {
-  try {
-    const response = await fetch(youTubeOEmbedUrl(url), {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(3000)
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const ogData = ogFromYouTubeOEmbed(await response.json(), url);
-    return ogData ? decodeOgTextFields(ogData) : null;
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    console.error(`YouTube oEmbed 가져오기 실패 (${url}):`, errorMessage);
-    return null;
+  for (let attempt = 1; attempt <= YOUTUBE_OEMBED_ATTEMPTS; attempt++) {
+    try {
+      const response = await fetch(youTubeOEmbedUrl(url), {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(YOUTUBE_OEMBED_TIMEOUT_MS)
+      });
+      if (!response.ok) {
+        console.error(`YouTube oEmbed 가져오기 실패 (${url}): HTTP ${response.status}`);
+        // 비공개·삭제 영상 등은 다시 시도해도 같다
+        if (response.status < 500) return null;
+        continue;
+      }
+      const ogData = ogFromYouTubeOEmbed(await response.json(), url);
+      return ogData ? decodeOgTextFields(ogData) : null;
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      console.error(
+        `YouTube oEmbed 가져오기 실패 (${url}) ${attempt}/${YOUTUBE_OEMBED_ATTEMPTS}:`,
+        errorMessage
+      );
+    }
   }
+  return null;
 }

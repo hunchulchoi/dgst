@@ -1838,7 +1838,7 @@
       if (!response.ok) throw new Error(`OG request failed: ${response.status}`);
 
       const ogData = await response.json();
-      if (ogData.title) onTitleUpdate?.(decodeHtmlEntities(ogData.title));
+      if (ogData.title && !ogData.fallback) onTitleUpdate?.(decodeHtmlEntities(ogData.title));
       const siteName = ogData.siteName || safeHostname(url);
       const image = ogData.image
         ? `<img src="${escapeHtml(ogData.image)}" alt="" style="width: 100%; height: 200px; object-fit: cover; display: block; margin: 0; border: 0;">`
@@ -1885,7 +1885,7 @@
         });
         if (response.ok) {
           const ogData = await response.json();
-          if (ogData.title) onTitleUpdate(decodeHtmlEntities(ogData.title));
+          if (ogData.title && !ogData.fallback) onTitleUpdate(decodeHtmlEntities(ogData.title));
         }
       } catch (error) {
         console.error('Lexical media title load failed:', error);
