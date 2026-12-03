@@ -27,7 +27,24 @@ export function siteImagePaths(html) {
  */
 export function toSiteImagePath(src) {
   const p = String(src ?? '').replace(/^https:\/\/(www\.)?dgst\.me/, '');
-  return /^\/images\/[\w\-./%]+$/.test(p) && !p.includes('..') ? p : null;
+  return SITE_IMAGE_PATH.test(p) && !p.includes('..') ? p : null;
+}
+
+// File names may be Korean (e.g. 스크린샷_...webp), so allow any letter, not just \w.
+const SITE_IMAGE_PATH = /^\/images\/[\p{L}\p{N}\p{M}_\-./%()+~]+$/u;
+
+/**
+ * Storage key for a site image path. The site decodes %-escapes in the URL
+ * before looking up the object, so do the same here.
+ * @param {string} imagePath /images/... 경로
+ */
+export function imageObjectKey(imagePath) {
+  const raw = imagePath.replace(/^\/images\//, '');
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 /**
@@ -54,7 +71,7 @@ async function readAll(stream, limit) {
  * @returns {Promise<string | null>} base64 JPEG
  */
 export async function loadImageForModel(imagePath) {
-  const key = imagePath.replace(/^\/images\//, '');
+  const key = imageObjectKey(imagePath);
   try {
     const stat = await statUploadObject(key);
     if (!stat.contentType.startsWith('image/') || stat.size > MAX_IMAGE_BYTES) return null;

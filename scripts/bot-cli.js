@@ -796,7 +796,12 @@ function imagePaths(html) {
   const out = [];
   for (const m of String(html ?? '').matchAll(/<img\b[^>]*\bsrc="([^"]+)"/gi)) {
     const src = m[1].replace(/^https:\/\/(www\.)?dgst\.me/, '');
-    if (/^\/images\/[\w\-./%]+$/.test(src) && !src.includes('..') && !out.includes(src))
+    // File names may be Korean, so allow any letter, not just \w.
+    if (
+      /^\/images\/[\p{L}\p{N}\p{M}_\-./%()+~]+$/u.test(src) &&
+      !src.includes('..') &&
+      !out.includes(src)
+    )
       out.push(src);
   }
   return out;
