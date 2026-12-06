@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import {
     $createParagraphNode as createParagraphNode,
+    $createTextNode as createTextNode,
     $getNodeByKey as getNodeByKey,
     $getRoot as getRoot,
     $getSelection as getSelection,
@@ -37,7 +38,11 @@
     registerList
   } from '@lexical/list';
   import { createEmptyHistoryState, registerHistory } from '@lexical/history';
-  import { $toggleLink as toggleLink, LinkNode } from '@lexical/link';
+  import {
+    $createLinkNode as createLinkNode,
+    $toggleLink as toggleLink,
+    LinkNode
+  } from '@lexical/link';
   import {
     $patchStyleText as patchStyleText,
     $setBlocksType as setBlocksType
@@ -46,6 +51,7 @@
   import { swalFire } from '#lib/util/swal.js';
   import { encodeMultipartFormData } from '#lib/util/multipartFormData.js';
   import { readClipboardImageFiles, readPasteData } from '#lib/util/pasteData.js';
+  import { citationsToMarkdownLinks, splitCitationText } from '#lib/util/citationPaste.js';
   import { reportClientError } from '#lib/util/reportClientPageError.js';
   import { createLexicalEditorFailureDetails } from '#lib/util/lexicalErrorDetails.js';
   import {
@@ -1975,6 +1981,13 @@
       return true;
     }
 
+    const citationParts = splitCitationText(pastedText);
+    if (citationParts) {
+      event.preventDefault();
+      insertCitationText(citationParts);
+      return true;
+    }
+
     if (!/^https?:\/\/\S+$/i.test(text)) {
       // Lexical's default rich-text paste ignores InputEvent.dataTransfer/data.
       if (event.type !== 'beforeinput') return false;
@@ -1993,10 +2006,32 @@
     return true;
   }
 
+  /**
+   * AI 검색 답변의 "[1] (https://…)" 출처를 짧은 "[1]" 링크로 넣는다.
+   * @param {NonNullable<ReturnType<typeof splitCitationText>>} parts
+   */
+  function insertCitationText(parts) {
+    editor?.update(() => {
+      for (const part of parts) {
+        const selection = getSelection();
+        if (!isRangeSelection(selection)) return;
+        if (part.type === 'text') {
+          selection.insertRawText(part.text);
+          continue;
+        }
+        const link = createLinkNode(part.url, { target: '_blank', rel: 'noopener noreferrer' });
+        link.append(createTextNode(part.label));
+        selection.insertNodes([link]);
+        link.selectNext(0, 0);
+      }
+    });
+    syncEditorData();
+  }
+
   /** @param {string} text */
   async function insertPastedMarkdown(text) {
     const { marked } = await import('marked');
-    const html = await marked.parse(text);
+    const html = await marked.parse(citationsToMarkdownLinks(text));
     insertHtmlBlock(html);
     syncEditorData();
   }

@@ -212,6 +212,58 @@ test('Lexical editor uploads pasted images and inserts image html', async ({ pag
   await expect(page.locator('[data-testid="editor-uploads"]')).toHaveText('0');
 });
 
+const citationPaste =
+  '사용할 수 있습니다. [1] (https://www.samsung.com/sec/intelligent-eyewear/), [2] (https://www.youtube.com/watch?v=vD4BDwBipxs&t=25)\n\n• 호환 모델: 아이폰 13 이후 [1] (https://kbench.com/?q=node/283311)\n끝 문장';
+
+/** @param {import('@playwright/test').Page} page @param {import('@playwright/test').Locator} editor */
+async function expectCompactCitations(page, editor) {
+  await expect(editor.locator('a')).toHaveCount(3);
+  await expect(editor.locator('a').nth(1)).toHaveText('[2]');
+  await expect(editor.locator('a').nth(1)).toHaveAttribute(
+    'href',
+    'https://www.youtube.com/watch?v=vD4BDwBipxs&t=25'
+  );
+  await expect(editor).not.toContainText('https://');
+  await expect(editor.locator('a')).toHaveText(['[1]', '[2]', '[1]']);
+  expect(await editor.evaluate((root) => /** @type {HTMLElement} */ (root).innerText)).toBe(
+    '사용할 수 있습니다. [1], [2]\n\n• 호환 모델: 아이폰 13 이후 [1]\n끝 문장'
+  );
+  await expectSyncedEditorHtmlToContain(page, ['https://kbench.com/?q=node/283311']);
+}
+
+test('Lexical editor pastes AI search citations as short links', async ({ page }) => {
+  const editor = await gotoSmokeEditor(page);
+  await pasteText(page, citationPaste);
+  await expectCompactCitations(page, editor);
+
+  await page.keyboard.type(' 이어쓰기');
+  await expect(editor).toContainText('끝 문장 이어쓰기');
+  await expect(editor.locator('a')).toHaveText(['[1]', '[2]', '[1]']);
+});
+
+test('Lexical editor pastes AI search citations from a mobile keyboard as short links', async ({
+  page
+}) => {
+  const editor = await gotoSmokeEditor(page);
+  await editor.click();
+  await page.evaluate(
+    ({ selector, text }) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', text);
+      document.querySelector(selector)?.dispatchEvent(
+        new InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          inputType: 'insertFromPaste',
+          dataTransfer: data
+        })
+      );
+    },
+    { selector: editorSelector, text: citationPaste }
+  );
+  await expectCompactCitations(page, editor);
+});
+
 test.describe('Android keyboard paste', () => {
   const galaxy = devices['Galaxy S9+'];
   test.use({
