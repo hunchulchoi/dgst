@@ -2122,6 +2122,11 @@
       border-bottom: 0 !important;
     }
 
+    /* 에디터는 문단 간격이 0이다. Bootstrap의 p 아래 여백(1rem)이 남으면 줄바꿈이 더 벌어져 보인다. */
+    .article-content > p {
+      margin: 0;
+    }
+
     .article-content img {
       max-width: 100%;
       height: auto;
