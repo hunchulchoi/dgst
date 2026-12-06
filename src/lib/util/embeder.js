@@ -1,6 +1,16 @@
 import sanitizeHtml from 'sanitize-html';
 import { marked } from 'marked';
 import { linkifyPlainUrls } from './linkifyPlainUrls.js';
+import { splitCitationText } from './citationPaste.js';
+
+/** @param {string} value */
+function escapeAttribute(value) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
 
 marked.use({ breaks: true });
 
@@ -56,6 +66,23 @@ export function isMarkdownContent(text) {
 
 /** @param {string} comment */
 export function viewComment(comment) {
+  // AI 검색 답변의 "[1] (https://…)" 출처는 짧은 "[1]" 링크로 보여 준다.
+  // 주소가 본문에 남으면 유튜브 임베드·긴 링크로 바뀌므로 먼저 빼 두었다가 마지막에 넣는다.
+  /** @type {string[]} */
+  const citationLinks = [];
+  const citationParts = splitCitationText(comment);
+  if (citationParts) {
+    comment = citationParts
+      .map((part) => {
+        if (part.type === 'text') return part.text.replace(/[\uE000\uE001]/g, '');
+        citationLinks.push(
+          `<a href="${escapeAttribute(part.url)}" target="_blank" rel="noopener noreferrer">${part.label}</a>`
+        );
+        return `\uE000${citationLinks.length - 1}\uE001`;
+      })
+      .join('');
+  }
+
   // 마크다운 문법 감지
   const isMarkdown = isMarkdownContent(comment);
 
@@ -180,6 +207,13 @@ export function viewComment(comment) {
     if (!isMarkdown) {
       comment = linkifyPlainUrls(comment);
     }
+  }
+
+  if (citationLinks.length > 0) {
+    comment = comment.replace(
+      /\uE000(\d+)\uE001/g,
+      (_, index) => citationLinks[Number(index)] ?? ''
+    );
   }
 
   return comment;

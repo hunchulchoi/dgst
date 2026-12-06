@@ -33,3 +33,11 @@ export function splitCitationText(text) {
 export function citationsToMarkdownLinks(text) {
   return String(text ?? '').replace(CITATION_PATTERN, '[\\[$1\\]]($2)');
 }
+
+/**
+ * Remove "[n] (url)" citations, e.g. before looking for a link to preview.
+ * @param {string} text
+ */
+export function stripCitations(text) {
+  return String(text ?? '').replace(CITATION_PATTERN, '');
+}
