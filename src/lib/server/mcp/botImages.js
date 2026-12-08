@@ -1,10 +1,15 @@
 import sharp from 'sharp';
-import { getUploadObject, statUploadObject } from '#lib/server/minioStorage.js';
+import { getUploadObject, putUploadObject, statUploadObject } from '#lib/server/minioStorage.js';
 import logger from '#lib/util/logger.js';
 
 /** 봇에게 보여줄 이미지: 사이트에 올라간 이미지(/images/...)만, 긴 변 1024px JPEG로 줄여서. */
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+export const MAX_BOT_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_UPLOAD_PIXELS = 25_000_000;
+const MAX_UPLOAD_WIDTH = 1400;
+const ALLOWED_UPLOAD_FORMATS = new Set(['jpeg', 'png', 'webp', 'gif']);
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 /**
  * 본문 HTML의 <img src>에서 사이트 이미지 경로만 뽑는다. 외부 이미지는 받지 않는다.
@@ -28,6 +33,16 @@ export function siteImagePaths(html) {
 export function toSiteImagePath(src) {
   const p = String(src ?? '').replace(/^https:\/\/(www\.)?dgst\.me/, '');
   return SITE_IMAGE_PATH.test(p) && !p.includes('..') ? p : null;
+}
+
+/**
+ * 봇이 글·댓글에 첨부할 수 있는 짤방 경로(/images/jjal/...)만 허용한다.
+ * @param {string | null | undefined} src
+ * @returns {string | null}
+ */
+export function toBotJjalPath(src) {
+  const p = toSiteImagePath(src);
+  return p && p.startsWith('/images/jjal/') ? p : null;
 }
 
 // File names may be Korean (e.g. 스크린샷_...webp), so allow any letter, not just \w.
@@ -92,4 +107,63 @@ export async function loadImageForModel(imagePath) {
     });
     return null;
   }
+}
+
+/**
+ * 봇이 업로드한 이미지를 검증하고 WebP(최대 폭 1400px, 애니메이션 유지)로 정화해 MinIO에 저장한다.
+ * @param {{ buffer: Buffer, filename?: string, uploader: string }} input
+ * @returns {Promise<{ path: string, size: number, contentType: string }>}
+ */
+export async function storeBotImage({ buffer, filename = 'jjal.png', uploader }) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new Error('이미지 파일이 비어 있습니다.');
+  }
+  if (buffer.length > MAX_BOT_UPLOAD_BYTES) {
+    throw new Error('이미지는 5MB 이하만 업로드할 수 있습니다.');
+  }
+
+  let meta;
+  try {
+    meta = await sharp(buffer, { animated: true, limitInputPixels: MAX_UPLOAD_PIXELS }).metadata();
+  } catch {
+    throw new Error('유효한 이미지 파일(JPEG, PNG, WebP, GIF)이 아닙니다.');
+  }
+  if (!meta.format || !ALLOWED_UPLOAD_FORMATS.has(meta.format) || !meta.width || !meta.height) {
+    throw new Error('지원하지 않는 이미지 형식입니다. (JPEG, PNG, WebP, GIF만 가능)');
+  }
+
+  const webp = await sharp(buffer, { animated: true, limitInputPixels: MAX_UPLOAD_PIXELS })
+    .rotate()
+    .resize({ width: MAX_UPLOAD_WIDTH, withoutEnlargement: true })
+    .webp({ quality: 85, effort: 4 })
+    .toBuffer();
+
+  const now = new Date();
+  const kst = new Date(now.getTime() + KST_OFFSET_MS);
+  const year = kst.getUTCFullYear();
+  const month = kst.getUTCMonth() + 1;
+  const day = kst.getUTCDate();
+
+  const emailPrefix = uploader.substring(0, 8).replace(/[^a-zA-Z0-9]/g, '') || 'bot';
+  const rawBase = String(filename || 'jjal')
+    .replace(/^.*[\\/]/, '')
+    .replace(/\.[^.]+$/, '');
+  const safeBase = rawBase.substring(0, 10).replace(/[^a-zA-Z0-9가-힣]/g, '_') || 'jjal';
+  const fileName = `${emailPrefix}_${safeBase}_${now.getTime()}.webp`;
+  const key = `jjal/${year}/${month}/${day}/${fileName}`;
+
+  await putUploadObject({
+    key,
+    body: webp,
+    contentType: 'image/webp',
+    originalFileName: fileName,
+    uploader,
+    uploadedAt: now
+  });
+
+  return {
+    path: `/images/${key}`,
+    size: webp.length,
+    contentType: 'image/webp'
+  };
 }

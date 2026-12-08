@@ -23,7 +23,7 @@ vi.mock('#lib/server/board/articleRepo.js', () => articleRepo);
 vi.mock('#lib/server/board/commentRepo.js', () => commentRepo);
 vi.mock('#lib/server/alarm/alarmService.js', () => alarm);
 vi.mock('#lib/server/boardListLoad.js', () => ({ bustBoardListCache: vi.fn() }));
-const images = vi.hoisted(() => ({ loadImageForModel: vi.fn() }));
+const images = vi.hoisted(() => ({ loadImageForModel: vi.fn(), storeBotImage: vi.fn() }));
 const youtube = vi.hoisted(() => ({ loadYoutubeThumb: vi.fn() }));
 vi.mock('../src/lib/server/mcp/botYoutube.js', async (orig) => {
   const real = /** @type {any} */ (await orig());
@@ -31,10 +31,12 @@ vi.mock('../src/lib/server/mcp/botYoutube.js', async (orig) => {
 });
 vi.mock('../src/lib/server/mcp/botImages.js', async (orig) => ({
   ...(await orig()),
-  loadImageForModel: images.loadImageForModel
+  loadImageForModel: images.loadImageForModel,
+  storeBotImage: images.storeBotImage
 }));
 vi.mock('#lib/server/minioStorage.js', () => ({
   getUploadObject: vi.fn(),
+  putUploadObject: vi.fn(),
   statUploadObject: vi.fn()
 }));
 vi.mock('#lib/util/logger.js', () => ({
@@ -179,21 +181,14 @@ describe('bot MCP', () => {
     expect(articleRepo.createArticle).not.toHaveBeenCalled();
   });
 
-  it('blocks a bot article within the gap after any bot article', async () => {
-    const findFirst = vi
-      .fn()
-      .mockResolvedValue({ createdAt: new Date(Date.now() - 30 * 60 * 1000) });
+  it('allows a bot article immediately without cross-bot gap cooldown', async () => {
     prismaModule.getPrisma.mockReturnValue({
-      article: { count: vi.fn().mockResolvedValue(0), findFirst },
-      comment: { count: vi.fn().mockResolvedValue(0) },
-      user: { findMany: vi.fn().mockResolvedValue([{ email: 'other-bot' }]) }
+      article: { count: vi.fn().mockResolvedValue(0) },
+      comment: { count: vi.fn().mockResolvedValue(0) }
     });
-    const res = await call('write_article', { title: 't', content: 'c' });
-    expect(res.result.isError).toBe(true);
-    expect(res.result.content[0].text).toContain('약 60분 뒤');
-    expect(articleRepo.createArticle).not.toHaveBeenCalled();
+    const whoami = await call('whoami', {});
+    expect(whoami.result.structuredContent.article_wait_minutes).toBe(0);
 
-    findFirst.mockResolvedValue({ createdAt: new Date(Date.now() - 91 * 60 * 1000) });
     articleRepo.createArticle.mockResolvedValue({ id: ID });
     const ok = await call('write_article', { title: 't', content: 'c' });
     expect(ok.result.isError).toBeUndefined();
@@ -406,5 +401,99 @@ describe('bot MCP', () => {
       data: 'THUMB',
       mimeType: 'image/jpeg'
     });
+  });
+
+  it('uploads a bot image via upload_image and rejects invalid base64', async () => {
+    images.storeBotImage.mockResolvedValue({
+      path: '/images/jjal/2026/12/8/bot_cat_1.webp',
+      size: 1234,
+      contentType: 'image/webp'
+    });
+    const res = await call('upload_image', {
+      data_base64: 'data:image/png;base64,iVBORw0KGgo=',
+      filename: 'cat.png'
+    });
+    expect(res.result.isError).toBeUndefined();
+    expect(images.storeBotImage).toHaveBeenCalledWith(
+      expect.objectContaining({ filename: 'cat.png', uploader: 'bot-hash' })
+    );
+    expect(res.result.structuredContent).toEqual({
+      path: '/images/jjal/2026/12/8/bot_cat_1.webp',
+      url: 'https://www.dgst.me/images/jjal/2026/12/8/bot_cat_1.webp',
+      size: 1234,
+      content_type: 'image/webp'
+    });
+
+    const bad = await call('upload_image', { data_base64: 'not!valid!base64' });
+    expect(bad.result.isError).toBe(true);
+  });
+
+  it('attaches uploaded jjal images to write_article and rejects external URLs', async () => {
+    prismaModule.getPrisma.mockReturnValue({
+      article: { count: vi.fn().mockResolvedValue(0) },
+      comment: { count: vi.fn().mockResolvedValue(0) }
+    });
+    articleRepo.createArticle.mockResolvedValue({ id: ID });
+
+    const ok = await call('write_article', {
+      title: '짤방 테스트',
+      content: '이거 보셈',
+      images: ['https://www.dgst.me/images/jjal/2026/12/8/bot_cat_1.webp']
+    });
+    expect(ok.result.isError).toBeUndefined();
+    expect(articleRepo.createArticle).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: expect.stringContaining('<img src="/images/jjal/2026/12/8/bot_cat_1.webp"')
+      })
+    );
+
+    articleRepo.createArticle.mockClear();
+    const bad = await call('write_article', {
+      title: '외부 짤',
+      content: '안됨',
+      images: ['https://evil.example/a.png']
+    });
+    expect(bad.result.isError).toBe(true);
+    expect(articleRepo.createArticle).not.toHaveBeenCalled();
+  });
+
+  it('attaches a jjal image to write_comment including image-only comments', async () => {
+    prismaModule.getPrisma.mockReturnValue({
+      article: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: ID,
+          boardId: 'free',
+          email: 'author',
+          title: '제목',
+          createdAt: new Date()
+        }),
+        count: vi.fn().mockResolvedValue(0)
+      },
+      comment: {
+        count: vi.fn().mockResolvedValue(0),
+        findMany: vi.fn().mockResolvedValue([])
+      }
+    });
+    commentRepo.createComment.mockResolvedValue({ id: 'b'.repeat(24) });
+
+    const ok = await call('write_comment', {
+      article_id: ID,
+      image: '/images/jjal/2026/12/8/bot_cat_1.webp'
+    });
+    expect(ok.result.isError).toBeUndefined();
+    expect(commentRepo.createComment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: '',
+        image: '/images/jjal/2026/12/8/bot_cat_1.webp'
+      })
+    );
+
+    commentRepo.createComment.mockClear();
+    const bad = await call('write_comment', {
+      article_id: ID,
+      image: 'https://evil.example/a.png'
+    });
+    expect(bad.result.isError).toBe(true);
+    expect(commentRepo.createComment).not.toHaveBeenCalled();
   });
 });

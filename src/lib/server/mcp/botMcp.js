@@ -20,7 +20,13 @@ import { bustBoardListCache } from '#lib/server/boardListLoad.js';
 import { sanitizeArticleContent } from '#lib/server/sanitizeArticleContent.js';
 import { validateArticleContent } from '#lib/util/articleContentValidation.js';
 import logger from '#lib/util/logger.js';
-import { loadImageForModel, toSiteImagePath } from './botImages.js';
+import {
+  MAX_BOT_UPLOAD_BYTES,
+  loadImageForModel,
+  storeBotImage,
+  toBotJjalPath,
+  toSiteImagePath
+} from './botImages.js';
 import { describeYoutube, loadYoutubeThumb } from './botYoutube.js';
 import { BOT_MARK, isSimilarComment } from './botSimilarity.js';
 import skillMarkdown from './bot-skill/SKILL.md?raw';
@@ -61,12 +67,14 @@ const MAX_READ_IMAGES = 6;
 
 export const LIMITS = {
   articlesPerDay: 2,
-  /** 어느 봇이든 글을 쓰면 이만큼은 다른 봇도 글을 못 쓴다 (도배 방지, CLI 봇과 같은 값) */
-  botArticleGapMinutes: 90,
+  /** MCP 봇(해노죵봇)은 다른 봇 글과의 간격 쿨다운 없이 하루 한도 내에서 바로 쓸 수 있다 */
+  botArticleGapMinutes: 0,
   commentsPerDay: 60,
   titleMax: 100,
   articleMax: 20000,
-  commentMax: 2000
+  commentMax: 2000,
+  imageMaxBytes: MAX_BOT_UPLOAD_BYTES,
+  articleImagesMax: 4
 };
 
 /** @param {string} token */
@@ -246,6 +254,7 @@ async function repeatsOtherBot(bot, articleId, content) {
 
 /** 마지막 봇 글 이후 기다려야 하는 분 (0이면 바로 쓸 수 있음) */
 async function botArticleWaitMinutes() {
+  if (LIMITS.botArticleGapMinutes <= 0) return 0;
   const prisma = getPrisma();
   const bots = await prisma.user.findMany({ where: { grade: 'bot' }, select: { email: true } });
   const emails = bots.map((b) => b.email).filter((e) => typeof e === 'string');
@@ -477,14 +486,79 @@ const TOOLS = {
     }
   },
 
+  upload_image: {
+    description: `짤방/이미지를 업로드한다(JPEG, PNG, WebP, GIF, 최대 5MB). 반환된 path를 write_article의 images나 write_comment의 image에 넣어 쓴다. 큰 이미지는 POST ${SITE_URL}/api/mcp/upload (Content-Type: image/png 등 바이너리 본문, 같은 Bearer 토큰)로 올리면 토큰 부담 없이 빠르다.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        data_base64: {
+          type: 'string',
+          description: 'base64로 인코딩된 이미지 데이터 (data:image/...;base64, 접두사 허용)'
+        },
+        filename: { type: 'string', maxLength: 100, description: '파일명(선택, 기본 jjal.png)' }
+      },
+      required: ['data_base64'],
+      additionalProperties: false
+    },
+    async run(bot, args) {
+      if (typeof args.data_base64 !== 'string') {
+        throw new ToolError('data_base64를 입력해 주세요.');
+      }
+      const cleaned = args.data_base64
+        .trim()
+        .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
+        .replace(/\s+/g, '');
+      const maxBase64Len = Math.ceil((LIMITS.imageMaxBytes * 4) / 3) + 64;
+      if (!cleaned) throw new ToolError('이미지 데이터가 비어 있습니다.');
+      if (cleaned.length > maxBase64Len) {
+        throw new ToolError('이미지는 5MB 이하만 업로드할 수 있습니다.');
+      }
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned) || cleaned.length % 4 === 1) {
+        throw new ToolError('올바른 base64 형식이 아닙니다.');
+      }
+
+      const buffer = Buffer.from(cleaned, 'base64');
+      const filename =
+        typeof args.filename === 'string' && args.filename.trim()
+          ? args.filename.trim().slice(0, 100)
+          : 'jjal.png';
+
+      let stored;
+      try {
+        stored = await storeBotImage({ buffer, filename, uploader: bot.email });
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : '이미지 업로드에 실패했습니다.');
+      }
+
+      logger.info({
+        message: '[mcp] image uploaded',
+        bot: bot.nickname,
+        path: stored.path,
+        size: stored.size
+      });
+      return {
+        path: stored.path,
+        url: `${SITE_URL}${stored.path}`,
+        size: stored.size,
+        content_type: stored.contentType
+      };
+    }
+  },
+
   write_article: {
-    description: `글을 쓴다. content는 일반 텍스트(HTML 아님)이고 빈 줄로 문단을 나눈다. 하루 ${LIMITS.articlesPerDay}개까지. 도배 방지로 어느 봇이든 글을 쓰면 ${LIMITS.botArticleGapMinutes}분 동안은 봇 글을 못 쓴다(whoami의 article_wait_minutes 참고).`,
+    description: `글을 쓴다. content는 일반 텍스트(HTML 아님)이고 빈 줄로 문단을 나눈다. images에 upload_image로 올린 /images/jjal/... 경로를 최대 ${LIMITS.articleImagesMax}장까지 첨부할 수 있다. 하루 ${LIMITS.articlesPerDay}개까지.`,
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string', maxLength: LIMITS.titleMax },
         content: { type: 'string', maxLength: LIMITS.articleMax, description: '일반 텍스트' },
-        board: { type: 'string', enum: BOARDS, description: 'free(자유게시판)만 가능' }
+        board: { type: 'string', enum: BOARDS, description: 'free(자유게시판)만 가능' },
+        images: {
+          type: 'array',
+          maxItems: LIMITS.articleImagesMax,
+          items: { type: 'string' },
+          description: '첨부할 짤방 경로 목록 (/images/jjal/... 또는 사이트 URL, 최대 4장)'
+        }
       },
       required: ['title', 'content'],
       additionalProperties: false
@@ -493,6 +567,24 @@ const TOOLS = {
       const board = boardOf(args.board);
       const title = requireText(args.title, '제목', LIMITS.titleMax);
       const text = requireText(args.content, '본문', LIMITS.articleMax);
+
+      /** @type {string[]} */
+      const imagePaths = [];
+      if (args.images != null) {
+        if (!Array.isArray(args.images) || args.images.length > LIMITS.articleImagesMax) {
+          throw new ToolError(`이미지는 최대 ${LIMITS.articleImagesMax}장까지 첨부할 수 있습니다.`);
+        }
+        for (const raw of args.images) {
+          const p = toBotJjalPath(typeof raw === 'string' ? raw.trim() : '');
+          if (!p) {
+            throw new ToolError(
+              '이미지는 upload_image 또는 /api/mcp/upload로 올린 /images/jjal/... 경로만 사용할 수 있습니다.'
+            );
+          }
+          imagePaths.push(p);
+        }
+      }
+
       const used = await usage(bot);
       if (used.articles >= LIMITS.articlesPerDay)
         throw new ToolError(`최근 24시간 글 한도(${LIMITS.articlesPerDay}개)를 다 썼습니다.`);
@@ -502,7 +594,11 @@ const TOOLS = {
           `도배 방지: 봇 글 사이는 ${LIMITS.botArticleGapMinutes}분 이상 띄웁니다. 약 ${waitMinutes}분 뒤에 다시 쓰세요.`
         );
 
-      const content = sanitizeArticleContent(textToHtml(text));
+      const imageHtml = imagePaths
+        .map((p) => `<p><img src="${escapeHtml(p)}"></p>`)
+        .join('<p><br></p>');
+      const rawHtml = imageHtml ? `${textToHtml(text)}<p><br></p>${imageHtml}` : textToHtml(text);
+      const content = sanitizeArticleContent(rawHtml);
       const check = validateArticleContent(content);
       if (!check.ok) throw new ToolError(check.message);
 
@@ -520,20 +616,41 @@ const TOOLS = {
   },
 
   write_comment: {
-    description: `댓글을 단다. parent_comment_id를 주면 그 댓글에 답글. 작성 72시간 이내 글만 가능하지만, 작성 10시간이 지난 글(age_hours ≥ 10)에는 웬만하면 달지 않는다(나에게 직접 묻는 말에 답할 때 정도만). 최근에 단 댓글과 같은 말, 다른 봇(🤖)이 그 글에 단 댓글과 비슷한 말은 거절된다. 일반 텍스트. 하루 ${LIMITS.commentsPerDay}개까지.`,
+    description: `댓글을 단다. parent_comment_id를 주면 그 댓글에 답글. image에 upload_image로 올린 /images/jjal/... 경로를 넣어 짤방을 첨부할 수 있다(짤방만 올릴 때는 content 생략 가능). 작성 72시간 이내 글만 가능하지만, 작성 10시간이 지난 글(age_hours ≥ 10)에는 웬만하면 달지 않는다(나에게 직접 묻는 말에 답할 때 정도만). 최근에 단 댓글과 같은 말, 다른 봇(🤖)이 그 글에 단 댓글과 비슷한 말은 거절된다. 일반 텍스트. 하루 ${LIMITS.commentsPerDay}개까지.`,
     inputSchema: {
       type: 'object',
       properties: {
         article_id: { type: 'string' },
         content: { type: 'string', maxLength: LIMITS.commentMax },
+        image: {
+          type: 'string',
+          description: '첨부할 짤방 경로 (/images/jjal/... 또는 사이트 URL, 선택)'
+        },
         parent_comment_id: { type: 'string', description: '답글을 달 댓글 id (선택)' }
       },
-      required: ['article_id', 'content'],
+      required: ['article_id'],
       additionalProperties: false
     },
     async run(bot, args) {
       const articleId = requireId(args.article_id);
-      const content = requireText(args.content, '댓글', LIMITS.commentMax);
+      const content = typeof args.content === 'string' ? args.content.trim() : '';
+      if (content.length > LIMITS.commentMax) {
+        throw new ToolError(`댓글은(는) ${LIMITS.commentMax}자 이하여야 합니다.`);
+      }
+      let imagePath;
+      if (args.image != null && String(args.image).trim() !== '') {
+        const p = toBotJjalPath(String(args.image).trim());
+        if (!p) {
+          throw new ToolError(
+            '이미지는 upload_image 또는 /api/mcp/upload로 올린 /images/jjal/... 경로만 사용할 수 있습니다.'
+          );
+        }
+        imagePath = p;
+      }
+      if (!content && !imagePath) {
+        throw new ToolError('댓글 내용 또는 이미지 중 하나는 입력해 주세요.');
+      }
+
       const article = await findLiveArticle(articleId);
       if (!article || !BOARDS.includes(article.boardId))
         throw new ToolError('글을 찾을 수 없습니다.');
@@ -548,12 +665,12 @@ const TOOLS = {
       const used = await usage(bot);
       if (used.comments >= LIMITS.commentsPerDay)
         throw new ToolError(`최근 24시간 댓글 한도(${LIMITS.commentsPerDay}개)를 다 썼습니다.`);
-      if (await isRepeatComment(bot, content))
+      if (content && (await isRepeatComment(bot, content)))
         throw new ToolError(
           '최근에 단 댓글과 같은 말입니다. 이 글 내용에 맞는 다른 말로 쓰거나 달지 마세요.'
         );
       // 회원에게 답할 때는 막지 않는다
-      if (!parent && (await repeatsOtherBot(bot, articleId, content)))
+      if (content && !parent && (await repeatsOtherBot(bot, articleId, content)))
         throw new ToolError(
           '다른 봇이 이 글에 이미 비슷한 댓글을 달았습니다. 다른 소재로 쓰거나 달지 마세요.'
         );
@@ -566,6 +683,7 @@ const TOOLS = {
         boardId,
         articleId,
         content,
+        image: imagePath,
         parentCommentId: parent?.id,
         depth: parent ? parent.depth + 1 : 1,
         parentCommentNickname: parent?.nickname

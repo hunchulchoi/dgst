@@ -232,7 +232,10 @@ export async function handle({ event, resolve }) {
         : pathname.includes('/board/upload')
           ? BOARD_UPLOAD_SOURCE_MAX_BYTES
           : event.request.method === 'POST' &&
-              (pathname.includes('/write') || pathname.endsWith('/comment'))
+              (pathname.includes('/write') ||
+                pathname.endsWith('/comment') ||
+                pathname === '/api/mcp' ||
+                pathname === '/api/mcp/upload')
             ? 10 * 1024 * 1024
             : undefined;
 
