@@ -1,0 +1,186 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const cache = vi.hoisted(() => ({ getJson: vi.fn(), setJson: vi.fn() }));
+const summaryMock = vi.hoisted(() => ({ summarizeYoutubeVideo: vi.fn() }));
+
+vi.mock('#lib/server/cache/pgCache.js', () => cache);
+vi.mock('#lib/util/logger.js', () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
+vi.mock('#lib/server/youtubeSummary.js', async (orig) => {
+  const actual = /** @type {typeof import('../src/lib/server/youtubeSummary.js')} */ (await orig());
+  return {
+    ...actual,
+    summarizeYoutubeVideo: summaryMock.summarizeYoutubeVideo
+  };
+});
+
+import { POST } from '../src/routes/api/og/youtube-summary/+server.js';
+
+const {
+  formatYoutubeDuration,
+  normalizeSummaryLines,
+  summarizeYoutubeVideo: realSummarizeYoutubeVideo
+} = /** @type {typeof import('../src/lib/server/youtubeSummary.js')} */ (
+  await vi.importActual('../src/lib/server/youtubeSummary.js')
+);
+
+const VIDEO_URL = 'https://www.youtube.com/watch?v=XLs4WQ8a0qg';
+
+/** @param {Record<string, unknown>} body @param {boolean} [authed] */
+const callPost = async (body, authed = true) =>
+  POST(
+    /** @type {any} */ ({
+      request: new Request('http://x/api/og/youtube-summary', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      }),
+      locals: { auth: async () => (authed ? { user: { nickname: 'choi' } } : null) }
+    })
+  );
+
+describe('youtubeSummary helper', () => {
+  it('formats duration and normalizes bullet lines', () => {
+    expect(formatYoutubeDuration(698)).toBe('11:38');
+    expect(formatYoutubeDuration(3665)).toBe('1:01:05');
+    expect(formatYoutubeDuration(0)).toBe('');
+
+    expect(
+      normalizeSummaryLines(['- 첫 번째 요약입니다.', '* 두 번째 요약입니다.', '3. 세 번째입니다.', '4. 제외'])
+    ).toEqual(['첫 번째 요약입니다.', '두 번째 요약입니다.', '세 번째입니다.']);
+  });
+
+  it('skips Gemini call when transcript is not rich', async () => {
+    const fetcher = vi.fn();
+    const res = await realSummarizeYoutubeVideo(VIDEO_URL, {
+      apiKey: 'test-key',
+      fetcher,
+      getDetails: async () => ({
+        id: 'XLs4WQ8a0qg',
+        title: '노래 쇼츠',
+        channel: '뮤직',
+        lengthSeconds: 29,
+        description: '',
+        transcript: '[음악]',
+        hasRichTranscript: false
+      })
+    });
+    expect(res).toEqual({
+      videoId: 'XLs4WQ8a0qg',
+      skipped: true,
+      reason: 'no_rich_transcript',
+      durationLabel: '0:29',
+      lines: []
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('calls Gemini and parses structured summary lines', async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: 'thinking...', thought: true },
+                  {
+                    text: JSON.stringify({
+                      lines: ['드라마 핵심 배경을 설명합니다.', '1~4화 주요 장면을 정리합니다.']
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    );
+    const res = await realSummarizeYoutubeVideo(VIDEO_URL, {
+      apiKey: 'test-key',
+      fetcher,
+      getDetails: async () => ({
+        id: 'XLs4WQ8a0qg',
+        title: '여명의 눈동자 리뷰',
+        channel: '리뷰채널',
+        lengthSeconds: 2188,
+        description: '역사 드라마 리뷰',
+        transcript: '긴 자막 내용 '.repeat(60),
+        hasRichTranscript: true
+      })
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({
+      videoId: 'XLs4WQ8a0qg',
+      skipped: false,
+      durationLabel: '36:28',
+      lines: ['드라마 핵심 배경을 설명합니다.', '1~4화 주요 장면을 정리합니다.']
+    });
+  });
+});
+
+describe('POST /api/og/youtube-summary', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    cache.getJson.mockResolvedValue(null);
+  });
+
+  it('rejects unauthenticated requests with 401', async () => {
+    const res = await callPost({ url: VIDEO_URL }, false);
+    expect(res.status).toBe(401);
+  });
+
+  it('returns cached summary without invoking Gemini', async () => {
+    cache.getJson.mockResolvedValue({
+      videoId: 'XLs4WQ8a0qg',
+      skipped: false,
+      durationLabel: '36:28',
+      lines: ['캐시된 요약입니다.', '두 번째 줄입니다.']
+    });
+    const res = await callPost({ url: VIDEO_URL });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      videoId: 'XLs4WQ8a0qg',
+      skipped: false,
+      durationLabel: '36:28',
+      lines: ['캐시된 요약입니다.', '두 번째 줄입니다.'],
+      cached: true
+    });
+    expect(summaryMock.summarizeYoutubeVideo).not.toHaveBeenCalled();
+  });
+
+  it('generates and caches summary for 7 days', async () => {
+    summaryMock.summarizeYoutubeVideo.mockResolvedValue({
+      videoId: 'XLs4WQ8a0qg',
+      skipped: false,
+      durationLabel: '36:28',
+      lines: ['핵심 요약 1입니다.', '핵심 요약 2입니다.']
+    });
+    const res = await callPost({ url: VIDEO_URL });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      videoId: 'XLs4WQ8a0qg',
+      skipped: false,
+      durationLabel: '36:28',
+      lines: ['핵심 요약 1입니다.', '핵심 요약 2입니다.'],
+      cached: false
+    });
+    expect(cache.setJson).toHaveBeenCalledWith(
+      'XLs4WQ8a0qg',
+      {
+        videoId: 'XLs4WQ8a0qg',
+        skipped: false,
+        durationLabel: '36:28',
+        lines: ['핵심 요약 1입니다.', '핵심 요약 2입니다.']
+      },
+      7 * 24 * 3600,
+      'yt_summary'
+    );
+  });
+
+  it('skips non-YouTube URLs cleanly', async () => {
+    const res = await callPost({ url: 'https://example.com/post' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ skipped: true, lines: [], durationLabel: '' });
+  });
+});

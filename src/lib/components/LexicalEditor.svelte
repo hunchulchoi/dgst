@@ -1,6 +1,7 @@
 <script>
   import { onDestroy, onMount } from 'svelte';
   import {
+    $createLineBreakNode as createLineBreakNode,
     $createParagraphNode as createParagraphNode,
     $createTextNode as createTextNode,
     $getNodeByKey as getNodeByKey,
@@ -1877,37 +1878,82 @@
   async function insertMediaUrl(url) {
     if (!editor) return;
 
-    if (
-      (url.includes('youtube.com') || url.includes('youtu.be')) &&
-      onTitleUpdate &&
-      typeof onTitleUpdate === 'function'
-    ) {
+    const youtube = getYouTubeEmbed(url);
+    /** @type {{ lines?: string[]; durationLabel?: string } | null} */
+    let youtubeSummary = null;
+
+    if (youtube) {
       try {
         onLoadingChange?.(true);
-        const response = await fetch('/api/og', {
+        const ogTask =
+          onTitleUpdate && typeof onTitleUpdate === 'function'
+            ? fetch('/api/og', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url })
+              })
+                .then(async (response) => {
+                  if (!response.ok) return;
+                  const ogData = await response.json();
+                  if (ogData.title && !ogData.fallback) {
+                    onTitleUpdate(decodeHtmlEntities(ogData.title));
+                  }
+                })
+                .catch((error) => {
+                  console.error('Lexical media title load failed:', error);
+                })
+            : Promise.resolve();
+
+        const summaryTask = fetch('/api/og/youtube-summary', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url })
-        });
-        if (response.ok) {
-          const ogData = await response.json();
-          if (ogData.title && !ogData.fallback) onTitleUpdate(decodeHtmlEntities(ogData.title));
-        }
-      } catch (error) {
-        console.error('Lexical media title load failed:', error);
+          body: JSON.stringify({ url }),
+          signal: AbortSignal.timeout(10_000)
+        })
+          .then(async (response) => {
+            if (!response.ok) return null;
+            const data = await response.json();
+            if (Array.isArray(data?.lines) && data.lines.length > 0) {
+              return {
+                lines: data.lines,
+                durationLabel: typeof data.durationLabel === 'string' ? data.durationLabel : ''
+              };
+            }
+            return null;
+          })
+          .catch(() => null);
+
+        const [, summary] = await Promise.all([ogTask, summaryTask]);
+        youtubeSummary = summary;
       } finally {
         onLoadingChange?.(false);
       }
-    }
 
-    const youtube = getYouTubeEmbed(url);
-    if (youtube) {
       const className = youtube.isShorts ? ' class="youtube-shorts-embed"' : '';
       const widthStyle = youtube.isShorts ? '100%' : `${youtube.width}px`;
       const maxWidthStyle = youtube.isShorts ? '320px' : '100%';
-      insertHtmlBlock(
-        `<iframe${className} src="${escapeHtml(youtube.src)}" width="${youtube.width}" height="${youtube.height}" frameborder="0" allowfullscreen="true" style="max-width: ${maxWidthStyle}; width: ${widthStyle}; aspect-ratio: ${youtube.width} / ${youtube.height}; height: auto; display: block; margin: 0 auto; border: none; padding: 0;"></iframe>`
-      );
+      const iframeHtml = `<iframe${className} src="${escapeHtml(youtube.src)}" width="${youtube.width}" height="${youtube.height}" frameborder="0" allowfullscreen="true" style="max-width: ${maxWidthStyle}; width: ${widthStyle}; aspect-ratio: ${youtube.width} / ${youtube.height}; height: auto; display: block; margin: 0 auto; border: none; padding: 0;"></iframe>`;
+
+      editor.update(() => {
+        /** @type {import('lexical').LexicalNode[]} */
+        const nodes = [createHtmlBlockNode(iframeHtml.replace(/>\s+</g, '><').trim())];
+        if (youtubeSummary?.lines?.length) {
+          const quote = createQuoteNode();
+          const header = createTextNode(
+            youtubeSummary.durationLabel
+              ? `🎬 유튜브 요약 (${youtubeSummary.durationLabel})`
+              : '🎬 유튜브 요약'
+          );
+          header.setFormat('bold');
+          quote.append(header);
+          for (const line of youtubeSummary.lines) {
+            quote.append(createLineBreakNode(), createTextNode(`• ${line}`));
+          }
+          nodes.push(quote);
+        }
+        nodes.push(createParagraphNode());
+        insertNodes(nodes);
+      });
     } else if (url.includes('instagram.com')) {
       createInstagramCard(url);
     } else if (url.match(/\.(mp4|webm|ogg|mov)(\?.*)?$/i)) {

@@ -49,6 +49,29 @@ done
 
 unset INFISICAL_CLIENT_SECRET
 
+# GEMINI_API_KEY가 prod에 아직 없으면 dev 시크릿에서 폴백 (유튜브 요약 등 선택 기능용, 실패해도 기동 유지)
+if [ -z "${GEMINI_API_KEY:-}" ]; then
+  _prod_gemini="$(infisical secrets get GEMINI_API_KEY \
+    --token="$INFISICAL_TOKEN" \
+    --projectId="$PROJECT_ID" \
+    --env="$INFISICAL_SECRET_ENV" \
+    --domain="$INFISICAL_DOMAIN" \
+    --plain --silent 2>/dev/null || true)"
+  if [ -z "$_prod_gemini" ]; then
+    _dev_gemini="$(infisical secrets get GEMINI_API_KEY \
+      --token="$INFISICAL_TOKEN" \
+      --projectId="$PROJECT_ID" \
+      --env=dev \
+      --domain="$INFISICAL_DOMAIN" \
+      --plain --silent 2>/dev/null || true)"
+    if [ -n "$_dev_gemini" ]; then
+      GEMINI_API_KEY="$_dev_gemini"
+      export GEMINI_API_KEY
+    fi
+  fi
+  unset _prod_gemini _dev_gemini
+fi
+
 exec infisical run \
   --token="$INFISICAL_TOKEN" \
   --projectId="$PROJECT_ID" \
