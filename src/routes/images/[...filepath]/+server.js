@@ -90,11 +90,12 @@ function thumbnailObjectKey(objectKey, size) {
 
 /** @param {unknown} err */
 function isMissingObject(err) {
+  if (!err || typeof err !== 'object') return false;
+  const rec = /** @type {Record<string, any>} */ (err);
   return (
-    !!err &&
-    typeof err === 'object' &&
-    'code' in err &&
-    ['NoSuchKey', 'NotFound', 'NoSuchObject'].includes(String(err.code))
+    rec.$metadata?.httpStatusCode === 404 ||
+    ['NoSuchKey', 'NotFound', 'NoSuchObject'].includes(String(rec.code ?? '')) ||
+    ['NoSuchKey', 'NotFound', 'NoSuchObject'].includes(String(rec.name ?? ''))
   );
 }
 

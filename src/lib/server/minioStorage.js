@@ -1,4 +1,10 @@
-import { Client } from 'minio';
+import { Readable } from 'node:stream';
+import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client
+} from '@aws-sdk/client-s3';
 import {
   MINIO_ACCESS_KEY,
   MINIO_BUCKET,
@@ -7,7 +13,7 @@ import {
   MINIO_SECRET_KEY
 } from '$app/env/private';
 
-/** @type {Client | undefined} */
+/** @type {S3Client | undefined} */
 let client;
 
 function getConfig() {
@@ -39,12 +45,13 @@ function getConfig() {
     bucket,
     prefix: prefixParts.join('/'),
     clientOptions: {
-      endPoint: endpoint.hostname,
-      port: endpoint.port ? Number(endpoint.port) : useSSL ? 443 : 80,
-      useSSL,
-      accessKey: MINIO_ACCESS_KEY,
-      secretKey: MINIO_SECRET_KEY,
-      ...(MINIO_REGION ? { region: MINIO_REGION } : {})
+      endpoint: endpoint.origin,
+      region: MINIO_REGION || 'us-east-1',
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: MINIO_ACCESS_KEY,
+        secretAccessKey: MINIO_SECRET_KEY
+      }
     }
   };
 }
@@ -57,9 +64,29 @@ function resolveObjectKey(key) {
 
 function getClient() {
   if (!client) {
-    client = new Client(getConfig().clientOptions);
+    client = new S3Client(getConfig().clientOptions);
   }
   return client;
+}
+
+/**
+ * Normalize S3 404/NotFound errors so callers checking `err.code` continue working.
+ * @param {unknown} err
+ * @returns {never}
+ */
+function rethrowStorageError(err) {
+  if (err && typeof err === 'object') {
+    const rec = /** @type {Record<string, any>} */ (err);
+    const status = rec.$metadata?.httpStatusCode;
+    const name = String(rec.name || rec.Code || '');
+    if (
+      !rec.code &&
+      (status === 404 || name === 'NotFound' || name === 'NoSuchKey' || name === 'NoSuchObject')
+    ) {
+      rec.code = name || 'NotFound';
+    }
+  }
+  throw err;
 }
 
 /** @param {string} value */
@@ -86,6 +113,21 @@ function metadataValue(metadata, key) {
 }
 
 /**
+ * @param {unknown} body
+ * @returns {Readable}
+ */
+function toNodeReadable(body) {
+  if (body instanceof Readable) return body;
+  if (body && typeof (/** @type {any} */ (body).pipe) === 'function') {
+    return /** @type {Readable} */ (body);
+  }
+  if (body && typeof (/** @type {any} */ (body)[Symbol.asyncIterator]) === 'function') {
+    return Readable.from(/** @type {AsyncIterable<any>} */ (body));
+  }
+  throw new Error('S3 object response did not contain a readable stream');
+}
+
+/**
  * @param {{
  *   key: string,
  *   body: Buffer,
@@ -100,22 +142,29 @@ export async function putUploadObject(upload) {
   const { bucket } = getConfig();
   /** @type {Record<string, string>} */
   const metadata = {
-    'Content-Type': upload.contentType,
-    'X-Amz-Meta-Original-Filename': encodeMetadata(upload.originalFileName),
-    'X-Amz-Meta-Uploader': encodeMetadata(upload.uploader),
-    'X-Amz-Meta-Uploaded-At': upload.uploadedAt.toISOString()
+    'original-filename': encodeMetadata(upload.originalFileName),
+    uploader: encodeMetadata(upload.uploader),
+    'uploaded-at': upload.uploadedAt.toISOString()
   };
   if (upload.sourceEtag) {
-    metadata['X-Amz-Meta-Source-Etag'] = encodeMetadata(upload.sourceEtag);
+    metadata['source-etag'] = encodeMetadata(upload.sourceEtag);
   }
 
-  return getClient().putObject(
-    bucket,
-    resolveObjectKey(upload.key),
-    upload.body,
-    upload.body.length,
-    metadata
-  );
+  try {
+    const res = await getClient().send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: resolveObjectKey(upload.key),
+        Body: upload.body,
+        ContentLength: upload.body.length,
+        ContentType: upload.contentType,
+        Metadata: metadata
+      })
+    );
+    return { etag: res.ETag };
+  } catch (err) {
+    rethrowStorageError(err);
+  }
 }
 
 /**
@@ -125,33 +174,51 @@ export async function putUploadObject(upload) {
  */
 export async function getUploadObject(key, range, knownMetadata) {
   const { bucket } = getConfig();
-  const minio = getClient();
+  const s3 = getClient();
   const metadata = knownMetadata || (await statUploadObject(key));
   const objectKey = resolveObjectKey(key);
-  const stream = range
-    ? await minio.getPartialObject(bucket, objectKey, range.offset, range.length)
-    : await minio.getObject(bucket, objectKey);
 
-  return {
-    stream,
-    ...metadata
-  };
+  try {
+    const res = await s3.send(
+      new GetObjectCommand({
+        Bucket: bucket,
+        Key: objectKey,
+        ...(range ? { Range: `bytes=${range.offset}-${range.offset + range.length - 1}` } : {})
+      })
+    );
+    return {
+      stream: toNodeReadable(res.Body),
+      ...metadata
+    };
+  } catch (err) {
+    rethrowStorageError(err);
+  }
 }
 
 /** @param {string} key */
 export async function statUploadObject(key) {
   const { bucket } = getConfig();
-  const stat = await getClient().statObject(bucket, resolveObjectKey(key));
-  const metadata = stat.metaData || {};
+  try {
+    const stat = await getClient().send(
+      new HeadObjectCommand({
+        Bucket: bucket,
+        Key: resolveObjectKey(key)
+      })
+    );
+    const metadata = stat.Metadata || {};
 
-  return {
-    size: stat.size,
-    etag: stat.etag,
-    lastModified: stat.lastModified,
-    contentType: metadataValue(metadata, 'content-type') || 'application/octet-stream',
-    originalFileName: decodeMetadata(metadataValue(metadata, 'original-filename')),
-    uploader: decodeMetadata(metadataValue(metadata, 'uploader')),
-    uploadedAt: metadataValue(metadata, 'uploaded-at'),
-    sourceEtag: decodeMetadata(metadataValue(metadata, 'source-etag'))
-  };
+    return {
+      size: stat.ContentLength ?? 0,
+      etag: stat.ETag,
+      lastModified: stat.LastModified,
+      contentType:
+        stat.ContentType || metadataValue(metadata, 'content-type') || 'application/octet-stream',
+      originalFileName: decodeMetadata(metadataValue(metadata, 'original-filename')),
+      uploader: decodeMetadata(metadataValue(metadata, 'uploader')),
+      uploadedAt: metadataValue(metadata, 'uploaded-at'),
+      sourceEtag: decodeMetadata(metadataValue(metadata, 'source-etag'))
+    };
+  } catch (err) {
+    rethrowStorageError(err);
+  }
 }

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Client } from 'minio';
+import { HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import mime from 'mime';
 
 const requiredEnvironment = [
@@ -24,13 +24,14 @@ const objectPrefix = prefixParts.join('/');
 const dryRun = process.env.MINIO_MIGRATION_DRY_RUN === 'true';
 const concurrency = Math.max(1, Math.min(8, Number(process.env.MINIO_MIGRATION_CONCURRENCY) || 3));
 
-const minio = new Client({
-  endPoint: endpoint.hostname,
-  port: endpoint.port ? Number(endpoint.port) : endpoint.protocol === 'https:' ? 443 : 80,
-  useSSL: endpoint.protocol === 'https:',
-  accessKey: process.env.MINIO_ACCESS_KEY,
-  secretKey: process.env.MINIO_SECRET_KEY,
-  ...(process.env.MINIO_REGION ? { region: process.env.MINIO_REGION } : {})
+const s3 = new S3Client({
+  endpoint: endpoint.origin,
+  region: process.env.MINIO_REGION || 'us-east-1',
+  forcePathStyle: true,
+  credentials: {
+    accessKeyId: process.env.MINIO_ACCESS_KEY,
+    secretAccessKey: process.env.MINIO_SECRET_KEY
+  }
 });
 
 /** @returns {string[]} */
@@ -51,11 +52,12 @@ function findFiles() {
 
 /** @param {unknown} cause */
 function isMissingObject(cause) {
+  if (!cause || typeof cause !== 'object') return false;
+  const rec = /** @type {Record<string, any>} */ (cause);
   return (
-    cause &&
-    typeof cause === 'object' &&
-    'code' in cause &&
-    ['NoSuchKey', 'NotFound', 'NoSuchObject'].includes(String(cause.code))
+    rec.$metadata?.httpStatusCode === 404 ||
+    ['NoSuchKey', 'NotFound', 'NoSuchObject'].includes(String(rec.code ?? '')) ||
+    ['NoSuchKey', 'NotFound', 'NoSuchObject'].includes(String(rec.name ?? ''))
   );
 }
 
@@ -74,18 +76,26 @@ const files = findFiles();
 async function migrateFile(filePath) {
   const key = objectKey(filePath);
   try {
-    await minio.statObject(bucket, key);
+    await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
     skipped += 1;
   } catch (cause) {
     if (!isMissingObject(cause)) throw cause;
     if (!dryRun) {
       const stat = fs.statSync(filePath);
-      await minio.fPutObject(bucket, key, filePath, {
-        'Content-Type': mime.getType(filePath) || 'application/octet-stream',
-        'X-Amz-Meta-Original-Filename': encodeURIComponent(path.basename(filePath)),
-        'X-Amz-Meta-Uploader': encodeURIComponent('legacy-local-import'),
-        'X-Amz-Meta-Uploaded-At': stat.mtime.toISOString()
-      });
+      await s3.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          Body: fs.createReadStream(filePath),
+          ContentLength: stat.size,
+          ContentType: mime.getType(filePath) || 'application/octet-stream',
+          Metadata: {
+            'original-filename': encodeURIComponent(path.basename(filePath)),
+            uploader: encodeURIComponent('legacy-local-import'),
+            'uploaded-at': stat.mtime.toISOString()
+          }
+        })
+      );
     }
     uploaded += 1;
   }

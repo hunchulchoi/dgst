@@ -1,5 +1,10 @@
 import path from 'node:path';
-import { Client } from 'minio';
+import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client
+} from '@aws-sdk/client-s3';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 
@@ -22,19 +27,20 @@ const endpoint = new URL(
 );
 const [bucket, ...prefixParts] = process.env.MINIO_BUCKET.split('/').filter(Boolean);
 const objectPrefix = prefixParts.join('/');
-const minio = new Client({
-  endPoint: endpoint.hostname,
-  port: endpoint.port ? Number(endpoint.port) : endpoint.protocol === 'https:' ? 443 : 80,
-  useSSL: endpoint.protocol === 'https:',
-  accessKey: process.env.MINIO_ACCESS_KEY,
-  secretKey: process.env.MINIO_SECRET_KEY,
-  ...(process.env.MINIO_REGION ? { region: process.env.MINIO_REGION } : {})
+const s3 = new S3Client({
+  endpoint: endpoint.origin,
+  region: process.env.MINIO_REGION || 'us-east-1',
+  forcePathStyle: true,
+  credentials: {
+    accessKeyId: process.env.MINIO_ACCESS_KEY,
+    secretAccessKey: process.env.MINIO_SECRET_KEY
+  }
 });
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL })
 });
 
-/** @param {import('node:stream').Readable} stream */
+/** @param {AsyncIterable<Uint8Array | Buffer>} stream */
 async function streamBuffer(stream) {
   const chunks = [];
   for await (const chunk of stream)
@@ -88,20 +94,31 @@ for (const user of users) {
 
     const sourceKey = user.photo.slice('/images/'.length);
     const [source, sourceStat] = await Promise.all([
-      minio.getObject(bucket, withPrefix(sourceKey)),
-      minio.statObject(bucket, withPrefix(sourceKey))
+      s3.send(new GetObjectCommand({ Bucket: bucket, Key: withPrefix(sourceKey) })),
+      s3.send(new HeadObjectCommand({ Bucket: bucket, Key: withPrefix(sourceKey) }))
     ]);
     const sharp = (await import('sharp')).default;
-    const body = await sharp(await streamBuffer(source), { animated: true })
+    const body = await sharp(
+      await streamBuffer(/** @type {AsyncIterable<Uint8Array>} */ (source.Body)),
+      { animated: true }
+    )
       .rotate()
       .webp({ quality: 85, effort: 4 })
       .toBuffer();
-    await minio.putObject(bucket, withPrefix(destinationKey), body, body.length, {
-      'Content-Type': 'image/webp',
-      'X-Amz-Meta-Original-Filename': sourceStat.metaData?.['x-amz-meta-original-filename'] || '',
-      'X-Amz-Meta-Uploader': 'profile-animation-migration',
-      'X-Amz-Meta-Uploaded-At': new Date().toISOString()
-    });
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: withPrefix(destinationKey),
+        Body: body,
+        ContentLength: body.length,
+        ContentType: 'image/webp',
+        Metadata: {
+          'original-filename': sourceStat.Metadata?.['original-filename'] || '',
+          uploader: 'profile-animation-migration',
+          'uploaded-at': new Date().toISOString()
+        }
+      })
+    );
     await prisma.user.updateMany({
       where: { id: user.id, photo: user.photo },
       data: { photo: destinationPhoto }

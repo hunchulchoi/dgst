@@ -1,6 +1,6 @@
 // @ts-nocheck -- Smoke-test session and route events are intentionally partial fixtures.
 import { describe, expect, it } from 'vitest';
-import { Client } from 'minio';
+import { DeleteObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
   MINIO_ACCESS_KEY,
   MINIO_BUCKET,
@@ -19,13 +19,14 @@ function minioTarget() {
   return {
     bucket,
     prefix: prefixParts.join('/'),
-    client: new Client({
-      endPoint: endpoint.hostname,
-      port: endpoint.port ? Number(endpoint.port) : endpoint.protocol === 'https:' ? 443 : 80,
-      useSSL: endpoint.protocol === 'https:',
-      accessKey: MINIO_ACCESS_KEY,
-      secretKey: MINIO_SECRET_KEY,
-      ...(MINIO_REGION ? { region: MINIO_REGION } : {})
+    client: new S3Client({
+      endpoint: endpoint.origin,
+      region: MINIO_REGION || 'us-east-1',
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: MINIO_ACCESS_KEY,
+        secretAccessKey: MINIO_SECRET_KEY
+      }
     })
   };
 }
@@ -70,14 +71,18 @@ describe('MinIO upload/download smoke', () => {
       );
 
       const storedKey = target.prefix ? `${target.prefix}/${objectKey}` : objectKey;
-      const stat = await target.client.statObject(target.bucket, storedKey);
-      expect(decodeURIComponent(stat.metaData['original-filename'])).toBe(originalFileName);
-      expect(decodeURIComponent(stat.metaData.uploader)).toBe('minio-smoke@example.com');
-      expect(stat.metaData['uploaded-at']).toBeTruthy();
+      const stat = await target.client.send(
+        new HeadObjectCommand({ Bucket: target.bucket, Key: storedKey })
+      );
+      expect(decodeURIComponent(stat.Metadata['original-filename'])).toBe(originalFileName);
+      expect(decodeURIComponent(stat.Metadata.uploader)).toBe('minio-smoke@example.com');
+      expect(stat.Metadata['uploaded-at']).toBeTruthy();
     } finally {
       if (objectKey) {
         const storedKey = target.prefix ? `${target.prefix}/${objectKey}` : objectKey;
-        await target.client.removeObject(target.bucket, storedKey);
+        await target.client.send(
+          new DeleteObjectCommand({ Bucket: target.bucket, Key: storedKey })
+        );
       }
     }
   });
