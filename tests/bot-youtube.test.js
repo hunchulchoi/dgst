@@ -2,8 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildGeminiYoutubeParts,
   describeYoutube,
+  fetchYoutubeDetails,
+  formatYoutubeContextBlock,
   GEMINI_YOUTUBE_FPS,
   GEMINI_YOUTUBE_MAX_SECONDS,
+  isRichTranscript,
+  parseTimedTextXml,
+  truncateTranscript,
   youtubeIdFromUrl,
   youtubeIds,
   youtubeWatchUrl
@@ -67,5 +72,83 @@ describe('bot youtube', () => {
       ]
     );
     expect(buildGeminiYoutubeParts([])).toEqual([]);
+  });
+
+  it('parses timedtext XML and classifies rich speech transcripts vs music/short clips', () => {
+    const xml =
+      '<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body><p><s>안녕 &amp; 반가워요</s><s> &#39;리뷰&#39; 시작합니다.</s></p></body></timedtext>';
+    expect(parseTimedTextXml(xml)).toBe("안녕 & 반가워요 '리뷰' 시작합니다.");
+
+    const longSpeech = '오늘은 카메라 렌즈 화질과 AF 성능을 실제 야외 촬영 결과물로 비교해 보겠습니다. '.repeat(
+      10
+    );
+    expect(isRichTranscript(longSpeech)).toBe(true);
+    expect(isRichTranscript('[음악] [노래] 사랑을 할 때만 피는 꽃 [음악]')).toBe(false);
+    expect(isRichTranscript('да')).toBe(false);
+    expect(isRichTranscript('')).toBe(false);
+
+    const truncated = truncateTranscript('가'.repeat(300) + '나'.repeat(300), 100);
+    expect(truncated).toContain('[...]');
+    expect(truncated.startsWith('가')).toBe(true);
+    expect(truncated.endsWith('나')).toBe(true);
+    expect(truncated.length).toBeLessThanOrEqual(100);
+  });
+
+  it('fetches YouTube details (description + transcript) and formats context block', async () => {
+    const speech = '이번 영상에서는 여명의 눈동자 작품의 역사적 배경과 연출을 자세히 다뤄보겠습니다. '.repeat(
+      8
+    );
+    const fetchMock = vi.fn(async (url) => {
+      const s = String(url);
+      if (s.includes('/watch?v=')) {
+        return { ok: true, text: async () => '{"INNERTUBE_API_KEY":"fake_key_123"}' };
+      }
+      if (s.includes('/youtubei/v1/player')) {
+        return {
+          ok: true,
+          json: async () => ({
+            playabilityStatus: { status: 'OK' },
+            videoDetails: {
+              title: '드라마 리뷰',
+              author: '리뷰채널',
+              lengthSeconds: '698',
+              shortDescription: '역사 드라마 핵심 요약입니다.'
+            },
+            captions: {
+              playerCaptionsTracklistRenderer: {
+                captionTracks: [
+                  { languageCode: 'en', kind: 'asr', baseUrl: 'https://yt.test/cap-en' },
+                  { languageCode: 'ko', kind: 'asr', baseUrl: 'https://yt.test/cap-ko' }
+                ]
+              }
+            }
+          })
+        };
+      }
+      if (s === 'https://yt.test/cap-ko') {
+        return {
+          ok: true,
+          text: async () => `<timedtext format="3"><body><p><s>${speech}</s></p></body></timedtext>`
+        };
+      }
+      return { ok: false };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const details = await fetchYoutubeDetails('XLs4WQ8a0q1');
+    expect(details).not.toBeNull();
+    expect(details?.lengthSeconds).toBe(698);
+    expect(details?.description).toBe('역사 드라마 핵심 요약입니다.');
+    expect(details?.hasRichTranscript).toBe(true);
+    expect(details?.transcript).toContain('여명의 눈동자');
+
+    const block = formatYoutubeContextBlock([
+      { label: '유튜브 1 ("드라마 리뷰" - 리뷰채널)', details }
+    ]);
+    expect(block).toContain('<유튜브 참고 정보>');
+    expect(block).toContain('11:38');
+    expect(block).toContain('설명: 역사 드라마 핵심 요약입니다.');
+    expect(block).toContain('자막 발췌:');
+    expect(formatYoutubeContextBlock([{ label: 'empty', details: null }])).toBe('');
   });
 });

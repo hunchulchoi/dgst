@@ -5,11 +5,41 @@
 
 const ID_RE = /^[\w-]{11}$/;
 const OEMBED_TIMEOUT_MS = 5_000;
+const DETAILS_TIMEOUT_MS = 6_000;
 const THUMB_MAX_BYTES = 2 * 1024 * 1024;
 const CACHE_MAX = 500;
+const DESCRIPTION_MAX_CHARS = 400;
+const TRANSCRIPT_MAX_CHARS = 1_800;
+const RICH_TRANSCRIPT_MIN_CHARS = 250;
+
+const WATCH_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const INNERTUBE_CLIENT = {
+  clientName: 'ANDROID',
+  clientVersion: '20.10.38',
+  androidSdkVersion: 34,
+  hl: 'ko',
+  gl: 'KR'
+};
+const INNERTUBE_USER_AGENT = 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip';
 
 /** @type {Map<string, { id: string, title: string, channel: string } | null>} */
 const infoCache = new Map();
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   title: string,
+ *   channel: string,
+ *   lengthSeconds: number,
+ *   description: string,
+ *   transcript: string,
+ *   hasRichTranscript: boolean
+ * }} YoutubeDetails
+ */
+
+/** @type {Map<string, YoutubeDetails | null>} */
+const detailsCache = new Map();
 
 /** @param {string} url */
 export function youtubeIdFromUrl(url) {
@@ -141,4 +171,197 @@ export async function describeYoutube(html, max = 4) {
     }
   );
   return { html: replaced, videos };
+}
+
+/** @param {string} s */
+function decodeXmlEntities(s) {
+  return String(s ?? '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+/**
+ * YouTube timedtext XML (format="3" <p><s>...</s></p> 및 구형 <text>...</text>)에서 본문 추출.
+ * @param {string} xml
+ */
+export function parseTimedTextXml(xml) {
+  const src = String(xml ?? '');
+  /** @type {string[]} */
+  const parts = [];
+  for (const m of src.matchAll(/<(?:s|text)\b[^>]*>([^<]*)<\/(?:s|text)>/g)) {
+    parts.push(decodeXmlEntities(m[1]));
+  }
+  if (!parts.length) {
+    for (const m of src.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)) {
+      parts.push(decodeXmlEntities(m[1].replace(/<[^>]+>/g, '')));
+    }
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 자막이 영상 스트림을 대체할 만큼 충분한 말하기 텍스트인지 판별한다.
+ * 노래·연주·짧은 무언 영상은 false를 돌려 Gemini 60초 영상 시청으로 fallback하게 한다.
+ * @param {string} text
+ */
+export function isRichTranscript(text) {
+  const raw = String(text ?? '');
+  if (!raw.trim()) return false;
+  const musicTags = (raw.match(/\[(?:음악|노래|박수|Music|Singing|Applause)\]/gi) || []).length;
+  const cleaned = raw
+    .replace(/\[[^\]]{1,20}\]/g, ' ')
+    .replace(/>>+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length < RICH_TRANSCRIPT_MIN_CHARS) return false;
+  // 100자당 음악/노래 태그가 2.5회 이상이면 노래·공연 위주 영상으로 본다
+  if (musicTags / (cleaned.length / 100) >= 2.5) return false;
+  return true;
+}
+
+/**
+ * 긴 자막은 앞부분(주제·도입)과 뒷부분(결론·마무리)을 함께 남긴다.
+ * @param {string} text
+ * @param {number} [maxChars]
+ */
+export function truncateTranscript(text, maxChars = TRANSCRIPT_MAX_CHARS) {
+  const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+  const headLen = Math.floor(maxChars * 0.67);
+  const tailLen = Math.max(0, maxChars - headLen - 7);
+  return `${clean.slice(0, headLen).trim()} [...] ${clean.slice(-tailLen).trim()}`;
+}
+
+/**
+ * @param {Array<{ languageCode?: string, kind?: string, baseUrl?: string }>} tracks
+ */
+function pickCaptionTrack(tracks) {
+  if (!Array.isArray(tracks) || !tracks.length) return null;
+  return (
+    tracks.find((t) => t.languageCode === 'ko' && !t.kind) ||
+    tracks.find((t) => t.languageCode === 'ko') ||
+    tracks.find((t) => t.languageCode?.startsWith('en') && !t.kind) ||
+    tracks.find((t) => t.languageCode?.startsWith('en')) ||
+    tracks[0]
+  );
+}
+
+/**
+ * 유튜브 설명란·길이·자막을 가져온다 (실패 시 null, 예외를 던지지 않음).
+ * watch 페이지에서 INNERTUBE_API_KEY를 얻어 Android player 응답의 자막 트랙을 읽는다.
+ * @param {string} id
+ * @returns {Promise<YoutubeDetails | null>}
+ */
+export async function fetchYoutubeDetails(id) {
+  if (!ID_RE.test(id)) return null;
+  if (detailsCache.has(id)) return detailsCache.get(id) ?? null;
+
+  /** @type {YoutubeDetails | null} */
+  let details = null;
+  try {
+    const watchRes = await fetch(`https://www.youtube.com/watch?v=${id}&hl=ko`, {
+      headers: {
+        'user-agent': WATCH_USER_AGENT,
+        'accept-language': 'ko-KR,ko;q=0.9,en;q=0.8'
+      },
+      signal: AbortSignal.timeout(DETAILS_TIMEOUT_MS)
+    });
+    if (watchRes.ok) {
+      const html = await watchRes.text();
+      const keyMatch = /"INNERTUBE_API_KEY":"([^"]+)"/.exec(html);
+      if (keyMatch) {
+        const playerRes = await fetch(
+          `https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(keyMatch[1])}`,
+          {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'user-agent': INNERTUBE_USER_AGENT
+            },
+            body: JSON.stringify({ videoId: id, context: { client: INNERTUBE_CLIENT } }),
+            signal: AbortSignal.timeout(DETAILS_TIMEOUT_MS)
+          }
+        );
+        if (playerRes.ok) {
+          const pd = await playerRes.json();
+          const vd = pd?.videoDetails;
+          if (vd && pd?.playabilityStatus?.status === 'OK') {
+            const rawDesc = String(vd.shortDescription ?? '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            const description =
+              rawDesc.length > DESCRIPTION_MAX_CHARS
+                ? `${rawDesc.slice(0, DESCRIPTION_MAX_CHARS).trim()}…`
+                : rawDesc;
+            const tracks = pd?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
+            const track = pickCaptionTrack(tracks);
+            let rawTranscript = '';
+            if (track?.baseUrl) {
+              try {
+                const capRes = await fetch(track.baseUrl, {
+                  signal: AbortSignal.timeout(DETAILS_TIMEOUT_MS)
+                });
+                if (capRes.ok) {
+                  rawTranscript = parseTimedTextXml(await capRes.text());
+                }
+              } catch {
+                rawTranscript = '';
+              }
+            }
+            const hasRichTranscript = isRichTranscript(rawTranscript);
+            details = {
+              id,
+              title: String(vd.title ?? '').trim(),
+              channel: String(vd.author ?? '').trim(),
+              lengthSeconds: Number(vd.lengthSeconds) || 0,
+              description,
+              transcript: rawTranscript ? truncateTranscript(rawTranscript) : '',
+              hasRichTranscript
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    details = null;
+  }
+
+  if (detailsCache.size >= CACHE_MAX) detailsCache.delete(detailsCache.keys().next().value ?? '');
+  detailsCache.set(id, details);
+  return details;
+}
+
+/** @param {number} seconds */
+function formatDuration(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (!s) return '';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(rem)}` : `${m}:${pad(rem)}`;
+}
+
+/**
+ * 프롬프트에 넣을 유튜브 설명·자막 참고 블록. 내용이 없으면 빈 문자열.
+ * @param {Array<{ label: string, details: YoutubeDetails | null }>} items
+ */
+export function formatYoutubeContextBlock(items) {
+  const blocks = [];
+  for (const item of items ?? []) {
+    const d = item?.details;
+    if (!d || (!d.description && !d.transcript)) continue;
+    const dur = formatDuration(d.lengthSeconds);
+    const lines = [`[${item.label}${dur ? ` · ${dur}` : ''}]`];
+    if (d.description) lines.push(`설명: ${d.description}`);
+    if (d.transcript) lines.push(`자막 발췌: ${d.transcript}`);
+    blocks.push(lines.join('\n'));
+  }
+  if (!blocks.length) return '';
+  return `<유튜브 참고 정보>\n${blocks.join('\n\n')}\n</유튜브 참고 정보>\n\n`;
 }

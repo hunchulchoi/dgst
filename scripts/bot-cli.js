@@ -29,6 +29,8 @@ import { sanitizeArticleContent } from '../src/lib/server/sanitizeArticleContent
 import {
   buildGeminiYoutubeParts,
   describeYoutube,
+  fetchYoutubeDetails,
+  formatYoutubeContextBlock,
   youtubeLabel,
   youtubeThumbUrl,
   youtubeWatchUrl
@@ -1129,19 +1131,32 @@ async function likeArticle(prisma, bot, article) {
   return true;
 }
 
-/** 본문의 유튜브 iframe을 [유튜브 N: "제목" - 채널]로 바꾸고 영상·썸네일 후보를 만든다 */
+/** 본문의 유튜브 iframe을 [유튜브 N: "제목" - 채널]로 바꾸고 자막·설명·영상·썸네일 후보를 만든다 */
 async function articleForPrompt(article) {
   const yt = await describeYoutube(article.content, 2);
+  const enriched = await Promise.all(
+    yt.videos.map(async (v) => ({
+      ...v,
+      label: `유튜브 ${v.n} (${youtubeLabel(v.info)})`,
+      details: v.info ? await fetchYoutubeDetails(v.id) : null
+    }))
+  );
+  const youtubeDetails = enriched.map((v) => ({ id: v.id, label: v.label, details: v.details }));
   return {
     content: yt.html,
-    youtubeVideos: yt.videos
-      .filter((v) => v.info)
+    youtubeDetails,
+    youtubeContext: formatYoutubeContextBlock(youtubeDetails),
+    youtubeTranscriptCount: enriched.filter((v) => v.details?.hasRichTranscript).length,
+    // 충분한 자막이 확보된 영상(리뷰·뉴스·설명 등)은 텍스트로 충분하므로 무거운 영상 스트림을 생략한다.
+    // 음악·연주·짧은 무언 영상·자막 추출 실패 시에만 Gemini 60초 영상 시청으로 fallback한다.
+    youtubeVideos: enriched
+      .filter((v) => v.info && !v.details?.hasRichTranscript)
       .map((v) => ({
         id: v.id,
         url: youtubeWatchUrl(v.id),
-        label: `유튜브 ${v.n} (${youtubeLabel(v.info)})`
+        label: v.label
       })),
-    youtubeImages: yt.videos.map((v) => ({
+    youtubeImages: enriched.map((v) => ({
       id: v.id,
       url: youtubeThumbUrl(v.id),
       label: `유튜브 ${v.n} 썸네일 (${youtubeLabel(v.info)})`
@@ -1253,7 +1268,7 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
 ${stripHtml(view.content)}
 </게시글>
 
-<기존 댓글>
+${view.youtubeContext}<기존 댓글>
 ${thread.length ? formatThread(thread) : '(없음)'}
 </기존 댓글>
 
@@ -1276,6 +1291,7 @@ ${memoryBlock(memories, [article.nickname, ...thread.map((c) => c.nickname)])}${
       title: article.title,
       images: imageCount,
       videos: videoCount,
+      yt_transcripts: view.youtubeTranscriptCount,
       returningDays: returning.get(article.id) ?? 0,
       skip: out.skip,
       like: out.like,
@@ -1409,14 +1425,29 @@ async function doReplies(prisma, bot, { dryRun, limit = REPLIES_PER_TICK }) {
     const article = target.article;
     const view = await articleForPrompt(article);
     const targetYt = await describeYoutube(target.content, 1);
-    const targetYoutubeVideos = targetYt.videos
-      .filter((v) => v.info)
+    const targetYtEnriched = await Promise.all(
+      targetYt.videos.map(async (v) => ({
+        ...v,
+        label: `댓글 유튜브 (${youtubeLabel(v.info)})`,
+        details: v.info ? await fetchYoutubeDetails(v.id) : null
+      }))
+    );
+    const targetYoutubeDetails = targetYtEnriched.map((v) => ({
+      id: v.id,
+      label: v.label,
+      details: v.details
+    }));
+    const replyYoutubeDetails = dedupeById([...targetYoutubeDetails, ...view.youtubeDetails]);
+    const replyYoutubeContext = formatYoutubeContextBlock(replyYoutubeDetails);
+    const replyTranscriptCount = replyYoutubeDetails.filter((v) => v.details?.hasRichTranscript).length;
+    const targetYoutubeVideos = targetYtEnriched
+      .filter((v) => v.info && !v.details?.hasRichTranscript)
       .map((v) => ({
         id: v.id,
         url: youtubeWatchUrl(v.id),
-        label: `댓글 유튜브 (${youtubeLabel(v.info)})`
+        label: v.label
       }));
-    const targetYoutubeImages = targetYt.videos.map((v) => ({
+    const targetYoutubeImages = targetYtEnriched.map((v) => ({
       id: v.id,
       url: youtubeThumbUrl(v.id),
       label: `댓글 유튜브 썸네일 (${youtubeLabel(v.info)})`
@@ -1437,7 +1468,7 @@ async function doReplies(prisma, bot, { dryRun, limit = REPLIES_PER_TICK }) {
 ${stripHtml(view.content, 1000)}
 </게시글>
 
-<댓글 전체>
+${replyYoutubeContext}<댓글 전체>
 ${formatThread(thread)}
 </댓글 전체>
 
@@ -1467,6 +1498,7 @@ ${memoryBlock(memories, [target.nickname, article.nickname, ...thread.map((c) =>
       commentId: target.id,
       images: imageCount,
       videos: videoCount,
+      yt_transcripts: replyTranscriptCount,
       from: target.nickname,
       skip: out.skip,
       comment: out.comment,
