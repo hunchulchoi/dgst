@@ -1138,7 +1138,8 @@ async function articleForPrompt(article) {
     yt.videos.map(async (v) => ({
       ...v,
       label: `유튜브 ${v.n} (${youtubeLabel(v.info)})`,
-      details: v.info ? await fetchYoutubeDetails(v.id) : null
+      // iframe에 data-yt-summary가 이미 숨겨져 있으면 추가 유튜브 조회 없이 그대로 쓴다
+      details: v.info && !v.summary ? await fetchYoutubeDetails(v.id) : null
     }))
   );
   const youtubeDetails = enriched.map((v) => ({ id: v.id, label: v.label, details: v.details }));
@@ -1146,11 +1147,11 @@ async function articleForPrompt(article) {
     content: yt.html,
     youtubeDetails,
     youtubeContext: formatYoutubeContextBlock(youtubeDetails),
-    youtubeTranscriptCount: enriched.filter((v) => v.details?.hasRichTranscript).length,
-    // 충분한 자막이 확보된 영상(리뷰·뉴스·설명 등)은 텍스트로 충분하므로 무거운 영상 스트림을 생략한다.
+    youtubeTranscriptCount: enriched.filter((v) => v.summary || v.details?.hasRichTranscript).length,
+    // iframe 숨김 요약이나 충분한 자막이 확보된 영상은 텍스트로 충분하므로 무거운 영상 스트림을 생략한다.
     // 음악·연주·짧은 무언 영상·자막 추출 실패 시에만 Gemini 60초 영상 시청으로 fallback한다.
     youtubeVideos: enriched
-      .filter((v) => v.info && !v.details?.hasRichTranscript)
+      .filter((v) => v.info && !v.summary && !v.details?.hasRichTranscript)
       .map((v) => ({
         id: v.id,
         url: youtubeWatchUrl(v.id),

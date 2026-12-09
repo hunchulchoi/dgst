@@ -40,7 +40,9 @@ const ARTICLE_SANITIZE_OPTIONS = {
       'allow',
       'allowfullscreen',
       'style',
-      'position'
+      'position',
+      'data-yt-summary',
+      'data-yt-duration'
     ],
     video: ['src', 'controls', 'style', 'width', 'height'],
     audio: ['src', 'controls', 'style'],

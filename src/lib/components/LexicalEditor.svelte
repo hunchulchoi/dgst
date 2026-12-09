@@ -1932,7 +1932,14 @@
       const className = youtube.isShorts ? ' class="youtube-shorts-embed"' : '';
       const widthStyle = youtube.isShorts ? '100%' : `${youtube.width}px`;
       const maxWidthStyle = youtube.isShorts ? '320px' : '100%';
-      const iframeHtml = `<iframe${className} src="${escapeHtml(youtube.src)}" width="${youtube.width}" height="${youtube.height}" frameborder="0" allowfullscreen="true" style="max-width: ${maxWidthStyle}; width: ${widthStyle}; aspect-ratio: ${youtube.width} / ${youtube.height}; height: auto; display: block; margin: 0 auto; border: none; padding: 0;"></iframe>`;
+      const summaryAttr = youtubeSummary?.lines?.length
+        ? ` data-yt-summary="${escapeHtml(youtubeSummary.lines.join(' / '))}"`
+        : '';
+      const durationAttr =
+        youtubeSummary?.lines?.length && youtubeSummary.durationLabel
+          ? ` data-yt-duration="${escapeHtml(youtubeSummary.durationLabel)}"`
+          : '';
+      const iframeHtml = `<iframe${className} src="${escapeHtml(youtube.src)}"${summaryAttr}${durationAttr} width="${youtube.width}" height="${youtube.height}" frameborder="0" allowfullscreen="true" style="max-width: ${maxWidthStyle}; width: ${widthStyle}; aspect-ratio: ${youtube.width} / ${youtube.height}; height: auto; display: block; margin: 0 auto; border: none; padding: 0;"></iframe>`;
 
       editor.update(() => {
         /** @type {import('lexical').LexicalNode[]} */

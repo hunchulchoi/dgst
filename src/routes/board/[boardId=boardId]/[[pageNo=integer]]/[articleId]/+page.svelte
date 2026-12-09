@@ -1365,7 +1365,9 @@
           'allowfullscreen',
           'style',
           'position',
-          'loading'
+          'loading',
+          'data-yt-summary',
+          'data-yt-duration'
         ],
         video: ['src', 'controls', 'style', 'width', 'height'],
         audio: ['src', 'controls', 'style'],

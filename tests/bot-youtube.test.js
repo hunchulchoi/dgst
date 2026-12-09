@@ -151,4 +151,25 @@ describe('bot youtube', () => {
     expect(block).toContain('자막 발췌:');
     expect(formatYoutubeContextBlock([{ label: 'empty', details: null }])).toBe('');
   });
+
+  it('extracts hidden data-yt-summary and data-yt-duration from iframe even when visible quote is removed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ title: '여명의 눈동자 리뷰', author_name: '총충카' })
+      })
+    );
+    const { html, videos } = await describeYoutube(
+      '<iframe src="https://www.youtube.com/embed/XLs4WQ8a0qg" data-yt-summary="일제강점기부터 6.25까지 다룬 드라마입니다. / 1~4화 주요 장면을 소개합니다." data-yt-duration="36:28"></iframe>'
+    );
+    expect(html).toContain(
+      '[유튜브 1: "여명의 눈동자 리뷰" - 총충카 (36:28) | 요약: 일제강점기부터 6.25까지 다룬 드라마입니다. / 1~4화 주요 장면을 소개합니다.]'
+    );
+    expect(videos[0]).toMatchObject({
+      id: 'XLs4WQ8a0qg',
+      summary: '일제강점기부터 6.25까지 다룬 드라마입니다. / 1~4화 주요 장면을 소개합니다.',
+      duration: '36:28'
+    });
+  });
 });

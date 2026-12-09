@@ -13,6 +13,7 @@ vi.mock('#lib/server/youtubeSummary.js', async (orig) => {
   };
 });
 
+import { sanitizeArticleContent } from '../src/lib/server/sanitizeArticleContent.js';
 import { POST } from '../src/routes/api/og/youtube-summary/+server.js';
 
 const {
@@ -182,5 +183,13 @@ describe('POST /api/og/youtube-summary', () => {
     const res = await callPost({ url: 'https://example.com/post' });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ skipped: true, lines: [], durationLabel: '' });
+  });
+
+  it('preserves hidden data-yt-summary and data-yt-duration attributes through article sanitizer', () => {
+    const raw =
+      '<iframe src="https://www.youtube.com/embed/XLs4WQ8a0qg" data-yt-summary="핵심 1입니다. / 핵심 2입니다." data-yt-duration="36:28" width="560" height="315"></iframe>';
+    const sanitized = sanitizeArticleContent(raw);
+    expect(sanitized).toContain('data-yt-summary="핵심 1입니다. / 핵심 2입니다."');
+    expect(sanitized).toContain('data-yt-duration="36:28"');
   });
 });

@@ -141,7 +141,9 @@ export function viewComment(comment) {
         'allowfullscreen',
         'style',
         'position',
-        'loading'
+        'loading',
+        'data-yt-summary',
+        'data-yt-duration'
       ],
       div: ['style', 'class'],
       article: ['class'],

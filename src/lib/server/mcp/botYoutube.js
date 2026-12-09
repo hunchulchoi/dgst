@@ -153,21 +153,49 @@ export const youtubeLabel = (info) =>
 
 /**
  * 본문 HTML의 유튜브 iframe을 `[유튜브 N: "제목" - 채널]` 글자로 바꾸고, 영상 목록을 돌려준다.
+ * iframe에 숨겨진 `data-yt-summary`가 있으면 요약 텍스트도 함께 추출해 포함한다.
  * 링크로만 들어간 유튜브도 목록에는 넣는다.
  * @param {string} html
  * @param {number} [max]
  */
 export async function describeYoutube(html, max = 4) {
-  const ids = youtubeIds(html).slice(0, max);
+  const srcHtml = String(html ?? '');
+  /** @type {Map<string, { summary: string, duration: string }>} */
+  const embeddedMeta = new Map();
+  for (const m of srcHtml.matchAll(/<iframe\b[^>]*\bsrc="([^"]+)"[^>]*>/gi)) {
+    const id = youtubeIdFromUrl(m[1]);
+    if (!id || embeddedMeta.has(id)) continue;
+    const sumMatch = /\bdata-yt-summary="([^"]+)"/i.exec(m[0]);
+    if (!sumMatch) continue;
+    const summary = decodeXmlEntities(sumMatch[1]).replace(/\s+/g, ' ').trim();
+    if (!summary) continue;
+    const durMatch = /\bdata-yt-duration="([^"]+)"/i.exec(m[0]);
+    const duration = durMatch ? decodeXmlEntities(durMatch[1]).trim() : '';
+    embeddedMeta.set(id, { summary, duration });
+  }
+
+  const ids = youtubeIds(srcHtml).slice(0, max);
   const videos = await Promise.all(
-    ids.map(async (id, i) => ({ n: i + 1, id, info: await fetchYoutubeInfo(id) }))
+    ids.map(async (id, i) => {
+      const meta = embeddedMeta.get(id);
+      /** @type {{ n: number, id: string, info: { id: string, title: string, channel: string } | null, summary?: string, duration?: string }} */
+      const entry = { n: i + 1, id, info: await fetchYoutubeInfo(id) };
+      if (meta?.summary) entry.summary = meta.summary;
+      if (meta?.duration) entry.duration = meta.duration;
+      return entry;
+    })
   );
   const byId = new Map(videos.map((v) => [v.id, v]));
-  const replaced = String(html ?? '').replace(
+  const replaced = srcHtml.replace(
     /<iframe\b[^>]*\bsrc="([^"]+)"[^>]*>(?:\s*<\/iframe>)?/gi,
     (tag, src) => {
       const v = byId.get(youtubeIdFromUrl(src) ?? '');
-      return v ? ` [유튜브 ${v.n}: ${youtubeLabel(v.info)}] ` : tag;
+      if (!v) return tag;
+      if (v.summary) {
+        const dur = v.duration ? ` (${v.duration})` : '';
+        return ` [유튜브 ${v.n}: ${youtubeLabel(v.info)}${dur} | 요약: ${v.summary}] `;
+      }
+      return ` [유튜브 ${v.n}: ${youtubeLabel(v.info)}] `;
     }
   );
   return { html: replaced, videos };
