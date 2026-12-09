@@ -1452,7 +1452,8 @@ ${memoryBlock(memories, [target.nickname, article.nickname, ...thread.map((c) =>
       images: imageCount,
       videos: videoCount
     } = await generateCommentForMedia(client, prompt, {
-      youtubeVideos: dedupeById([...targetYoutubeVideos, ...view.youtubeVideos]),
+      // 대댓글에서는 게시글 유튜브 영상을 다시 넘기지 않고 댓글에 새로 붙은 유튜브만 본다(게시글 영상은 제목·썸네일만)
+      youtubeVideos: targetYoutubeVideos,
       youtubeImages: dedupeById([...targetYoutubeImages, ...view.youtubeImages]),
       beforeImages: target.image
         ? [{ path: target.image, label: `답할 댓글(${target.nickname})의 이미지` }]

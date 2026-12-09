@@ -51,6 +51,7 @@ describe('bot youtube', () => {
   });
 
   it('builds Gemini YouTube fileData parts with duration and fps caps', () => {
+    expect(GEMINI_YOUTUBE_MAX_SECONDS).toBe(60);
     const url = youtubeWatchUrl('AbizqujZr90');
     expect(url).toBe('https://www.youtube.com/watch?v=AbizqujZr90');
     expect(buildGeminiYoutubeParts([{ url, label: '유튜브 1 ("인스타360 리뷰" - 코왕)' }])).toEqual(

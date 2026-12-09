@@ -51,7 +51,7 @@ export const youtubeWatchUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 /** @param {string} id */
 export const youtubeThumbUrl = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 
-export const GEMINI_YOUTUBE_MAX_SECONDS = 600;
+export const GEMINI_YOUTUBE_MAX_SECONDS = 60;
 export const GEMINI_YOUTUBE_FPS = 0.5;
 
 /**
