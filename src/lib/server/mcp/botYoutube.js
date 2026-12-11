@@ -236,8 +236,9 @@ export function parseTimedTextXml(xml) {
  * 자막이 영상 스트림을 대체할 만큼 충분한 말하기 텍스트인지 판별한다.
  * 노래·연주·짧은 무언 영상은 false를 돌려 Gemini 60초 영상 시청으로 fallback하게 한다.
  * @param {string} text
+ * @param {number} [minChars]
  */
-export function isRichTranscript(text) {
+export function isRichTranscript(text, minChars = RICH_TRANSCRIPT_MIN_CHARS) {
   const raw = String(text ?? '');
   if (!raw.trim()) return false;
   const musicTags = (raw.match(/\[(?:음악|노래|박수|Music|Singing|Applause)\]/gi) || []).length;
@@ -246,7 +247,7 @@ export function isRichTranscript(text) {
     .replace(/>>+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (cleaned.length < RICH_TRANSCRIPT_MIN_CHARS) return false;
+  if (cleaned.length < minChars) return false;
   // 100자당 음악/노래 태그가 2.5회 이상이면 노래·공연 위주 영상으로 본다
   if (musicTags / (cleaned.length / 100) >= 2.5) return false;
   return true;
