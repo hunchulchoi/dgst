@@ -11,6 +11,7 @@
   import { formatIso9075Safe, formatRelativeTime } from '#lib/util/formatRelativeTime.js';
 
   import imageCompression from 'browser-image-compression';
+  import { resolveClientImageCompressionPlan } from '#lib/util/clientImageCompression.js';
   import { swalFire } from '#lib/util/swal.js';
   import { loadOptionalClientModule } from '#lib/util/loadOptionalClientModule.js';
 
@@ -500,18 +501,27 @@
         const fileSizeMB = currentImage.size / (1024 * 1024);
         // 1MB 이하는 변환하지 않고 원본 유지
         if (fileSizeMB > 1) {
-          try {
-            const webp = await imageCompression(currentImage, {
-              maxSizeMB: 10,
-              maxWidthOrHeight: 800,
-              useWebWorker: true,
-              fileType: 'image/webp',
-              initialQuality: 0.85
-            });
-            setCommentImageTarget(target, createWebpUploadFile(webp, currentImage.name));
-          } catch (error) {
-            console.error('[browser-image-compression] 댓글 이미지 변환 실패:', error);
-            // 변환 실패 시 원본 사용
+          const plan = resolveClientImageCompressionPlan({
+            width: el.naturalWidth,
+            height: el.naturalHeight,
+            fileSizeBytes: currentImage.size,
+            maxWidthOrHeight: 800,
+            minPreservedWidth: 800
+          });
+          if (plan.action === 'compress') {
+            try {
+              const webp = await imageCompression(currentImage, {
+                maxSizeMB: 10,
+                maxWidthOrHeight: plan.maxWidthOrHeight,
+                useWebWorker: true,
+                fileType: 'image/webp',
+                initialQuality: 0.85
+              });
+              setCommentImageTarget(target, createWebpUploadFile(webp, currentImage.name));
+            } catch (error) {
+              console.error('[browser-image-compression] 댓글 이미지 변환 실패:', error);
+              // 변환 실패 시 원본 사용
+            }
           }
         } else {
           console.log(
@@ -1009,18 +1019,27 @@
           const fileSizeMB = editCommentImage.size / (1024 * 1024);
           // 1MB 이하는 변환하지 않고 원본 유지
           if (fileSizeMB > 1) {
-            try {
-              const webp = await imageCompression(editCommentImage, {
-                maxSizeMB: 10,
-                maxWidthOrHeight: 800,
-                useWebWorker: true,
-                fileType: 'image/webp',
-                initialQuality: 0.85
-              });
-              editCommentImage = createWebpUploadFile(webp, editCommentImage.name);
-            } catch (error) {
-              console.error('[browser-image-compression] 댓글 이미지 변환 실패:', error);
-              // 변환 실패 시 원본 사용
+            const plan = resolveClientImageCompressionPlan({
+              width: el.naturalWidth,
+              height: el.naturalHeight,
+              fileSizeBytes: editCommentImage.size,
+              maxWidthOrHeight: 800,
+              minPreservedWidth: 800
+            });
+            if (plan.action === 'compress') {
+              try {
+                const webp = await imageCompression(editCommentImage, {
+                  maxSizeMB: 10,
+                  maxWidthOrHeight: plan.maxWidthOrHeight,
+                  useWebWorker: true,
+                  fileType: 'image/webp',
+                  initialQuality: 0.85
+                });
+                editCommentImage = createWebpUploadFile(webp, editCommentImage.name);
+              } catch (error) {
+                console.error('[browser-image-compression] 댓글 이미지 변환 실패:', error);
+                // 변환 실패 시 원본 사용
+              }
             }
           } else {
             console.log(

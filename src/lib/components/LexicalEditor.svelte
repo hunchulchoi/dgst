@@ -56,6 +56,10 @@
   import { reportClientError } from '#lib/util/reportClientPageError.js';
   import { createLexicalEditorFailureDetails } from '#lib/util/lexicalErrorDetails.js';
   import {
+    readBrowserImageDimensions,
+    resolveClientImageCompressionPlan
+  } from '#lib/util/clientImageCompression.js';
+  import {
     BOARD_UPLOAD_CHUNK_BYTES,
     BOARD_UPLOAD_CHUNK_THRESHOLD_BYTES,
     BOARD_UPLOAD_MAX_BYTES,
@@ -900,13 +904,25 @@
       return file;
     }
 
+    const dims = await readBrowserImageDimensions(file);
+    const plan = resolveClientImageCompressionPlan({
+      width: dims?.width ?? 0,
+      height: dims?.height ?? 0,
+      fileSizeBytes: file.size,
+      maxWidthOrHeight: 2560,
+      minPreservedWidth: 1400
+    });
+    if (plan.action === 'bypass') {
+      return file;
+    }
+
     const imageCompression = (await import('browser-image-compression')).default;
     const compressionOptions = {
       // Mobile photos can exceed the request-body limit before the server-side Sharp fallback
       // gets a chance to run. Cap the client payload first; the server still applies its
       // canonical 1400px width limit to the uploaded WebP.
       maxSizeMB: 8,
-      maxWidthOrHeight: 2560,
+      maxWidthOrHeight: plan.maxWidthOrHeight,
       useWebWorker: true,
       initialQuality: options.quality || 0.85
     };
