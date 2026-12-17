@@ -22,7 +22,7 @@
   import { swalFire } from '#lib/util/swal.js';
   import { reportClientError } from '#lib/util/reportClientPageError.js';
   import { validateArticleContent } from '#lib/util/articleContentValidation.js';
-  import { readClipboardImageFiles, readPasteData } from '#lib/util/pasteData.js';
+  import { extractPastedUrl, readClipboardImageFiles, readPasteData } from '#lib/util/pasteData.js';
 
   /** @typedef {import('sweetalert2').SweetAlertIcon} SweetAlertIcon */
   /** @typedef {import('sweetalert2').SweetAlertPosition} SweetAlertPosition */
@@ -384,15 +384,14 @@
 
     if (!pastedText) return;
 
-    // URL인지 확인 (http:// 또는 https://로 시작)
-    const urlPattern = /^https?:\/\/.+/i;
+    const pastedUrl = extractPastedUrl(pastedText);
 
-    if (urlPattern.test(pastedText.trim())) {
-      // URL인 경우
+    if (pastedUrl) {
+      // URL 또는 모바일 앱 공유(제목 + URL)인 경우
       event.preventDefault(); // 기본 붙여넣기 동작 방지
 
       // 에디터 본문에 URL 삽입 (반응형 변수 업데이트)
-      insertUrlFromTitle = pastedText.trim();
+      insertUrlFromTitle = pastedUrl;
 
       // 제목 입력란 비우기
       setTimeout(() => {

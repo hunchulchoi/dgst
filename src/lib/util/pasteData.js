@@ -142,3 +142,62 @@ export async function readPasteDataAsync(event) {
 
   return syncData;
 }
+
+const SINGLE_URL_RE = /^https?:\/\/[^\s<>]+$/i;
+const SHARED_URL_LINE_RE = /^(?:[-*•·]\s*)?(https?:\/\/[^\s<>]+)$/i;
+const MARKDOWN_NON_SHARE_RE =
+  /^(?:#{1,6}\s|>\s|```|\d+\.\s|[-*]\s+(?!https?:\/\/))|\[[^\]]+\]\(https?:\/\/[^)]+\)/;
+const MAX_SHARED_LINES = 3;
+const MAX_SHARED_PREFIX_CHARS = 200;
+
+/**
+ * Validate http(s) URL string.
+ * @param {string} value
+ * @returns {string | null}
+ */
+function parseHttpUrl(value) {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extract a URL from pasted plain text when the paste is either a standalone URL
+ * or a short mobile-app share snippet (1~2 title/label lines followed by `- https://...`
+ * or `https://...`, such as Naver/Clip/Map/YouTube share copy).
+ * Returns null for multi-paragraph prose, markdown documents, or multi-URL text.
+ *
+ * @param {string} text
+ * @returns {string | null}
+ */
+export function extractPastedUrl(text) {
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed) return null;
+
+  if (SINGLE_URL_RE.test(trimmed)) {
+    return parseHttpUrl(trimmed);
+  }
+
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0 || lines.length > MAX_SHARED_LINES) return null;
+
+  const lastMatch = lines[lines.length - 1].match(SHARED_URL_LINE_RE);
+  if (!lastMatch) return null;
+
+  const prefixLines = lines.slice(0, -1);
+  if (prefixLines.join(' ').length > MAX_SHARED_PREFIX_CHARS) return null;
+
+  for (const line of prefixLines) {
+    if (/https?:\/\//i.test(line)) return null;
+    if (MARKDOWN_NON_SHARE_RE.test(line)) return null;
+  }
+
+  return parseHttpUrl(lastMatch[1]);
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   dataUrlToFile,
+  extractPastedUrl,
   isAttachmentPasteEvent,
   readClipboardImageFiles,
   readPasteData,
@@ -195,5 +196,33 @@ describe('mobile paste data', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('extractPastedUrl', () => {
+  it('extracts standalone http(s) URLs', () => {
+    expect(extractPastedUrl('https://naver.me/xuFj11EV')).toBe('https://naver.me/xuFj11EV');
+    expect(extractPastedUrl('  http://example.com/a?b=1  ')).toBe('http://example.com/a?b=1');
+  });
+
+  it('extracts URLs from mobile app share snippets with title and bullet prefix', () => {
+    expect(
+      extractPastedUrl(
+        '이등병이 헤어지는 이유 #이병 #일병 #군인 #군대연애\n- https://naver.me/xuFj11EV'
+      )
+    ).toBe('https://naver.me/xuFj11EV');
+    expect(extractPastedUrl('[네이버 지도]\n귤한가\nhttps://naver.me/xxxx')).toBe(
+      'https://naver.me/xxxx'
+    );
+    expect(extractPastedUrl('- https://naver.me/xuFj11EV')).toBe('https://naver.me/xuFj11EV');
+  });
+
+  it('ignores markdown documents, multi-URL text, AI citations, and long paragraphs', () => {
+    expect(extractPastedUrl('# 참고 링크\n- https://example.com')).toBeNull();
+    expect(extractPastedUrl('- 첫 항목\n- https://example.com')).toBeNull();
+    expect(extractPastedUrl('https://a.example.com\nhttps://b.example.com')).toBeNull();
+    expect(extractPastedUrl('요약입니다 [1] (https://example.com)')).toBeNull();
+    expect(extractPastedUrl(`${'긴 문단입니다. '.repeat(30)}\nhttps://example.com`)).toBeNull();
+    expect(extractPastedUrl('javascript:alert(1)')).toBeNull();
   });
 });

@@ -51,7 +51,7 @@
   import { mergeRegister } from '@lexical/utils';
   import { swalFire } from '#lib/util/swal.js';
   import { encodeMultipartFormData } from '#lib/util/multipartFormData.js';
-  import { readClipboardImageFiles, readPasteData } from '#lib/util/pasteData.js';
+  import { extractPastedUrl, readClipboardImageFiles, readPasteData } from '#lib/util/pasteData.js';
   import { citationsToMarkdownLinks, splitCitationText } from '#lib/util/citationPaste.js';
   import { reportClientError } from '#lib/util/reportClientPageError.js';
   import { createLexicalEditorFailureDetails } from '#lib/util/lexicalErrorDetails.js';
@@ -2041,6 +2041,17 @@
       return false;
     }
 
+    const pastedUrl = extractPastedUrl(text);
+    if (pastedUrl) {
+      event.preventDefault();
+      if (isMediaUrl(pastedUrl)) {
+        void insertMediaUrl(pastedUrl);
+      } else {
+        void createOGCard(pastedUrl);
+      }
+      return true;
+    }
+
     const isMarkdown =
       /^(#|##|###|- |\* |\d+\. |> |`|\[.*\]\(.*\)|_{1,2}\w+_{1,2}|\*{1,2}\w+\*{1,2})/m.test(text);
 
@@ -2057,21 +2068,11 @@
       return true;
     }
 
-    if (!/^https?:\/\/\S+$/i.test(text)) {
-      // Lexical's default rich-text paste ignores InputEvent.dataTransfer/data.
-      if (event.type !== 'beforeinput') return false;
-      event.preventDefault();
-      const selection = getSelection();
-      if (isRangeSelection(selection)) selection.insertRawText(pastedText);
-      return true;
-    }
-
+    // Lexical's default rich-text paste ignores InputEvent.dataTransfer/data.
+    if (event.type !== 'beforeinput') return false;
     event.preventDefault();
-    if (isMediaUrl(text)) {
-      void insertMediaUrl(text);
-    } else {
-      void createOGCard(text);
-    }
+    const selection = getSelection();
+    if (isRangeSelection(selection)) selection.insertRawText(pastedText);
     return true;
   }
 
@@ -2112,7 +2113,7 @@
       event.inputType.startsWith('insertFromPaste') ||
       (event.inputType === 'insertReplacementText' && !event.data) ||
       readPasteData(event).files.length > 0 ||
-      (event.inputType === 'insertText' && /^https?:\/\/\S+$/i.test(event.data?.trim() || ''))
+      (event.inputType === 'insertText' && Boolean(extractPastedUrl(event.data || '')))
     ) {
       return handlePaste(event);
     }
