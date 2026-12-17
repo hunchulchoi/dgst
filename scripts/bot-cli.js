@@ -24,13 +24,17 @@ import path from 'path';
 import { execFileSync } from 'child_process';
 import prismaPkg from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import sharp from 'sharp';
 import Anthropic from '@anthropic-ai/sdk';
 import { sanitizeArticleContent } from '../src/lib/server/sanitizeArticleContent.js';
 import {
   buildGeminiYoutubeParts,
   describeYoutube,
   fetchYoutubeDetails,
+  fetchYoutubeInfo,
   formatYoutubeContextBlock,
+  youtubeIdFromUrl,
   youtubeLabel,
   youtubeThumbUrl,
   youtubeWatchUrl
@@ -330,21 +334,31 @@ function esc(s) {
     .replace(/"/g, '&quot;');
 }
 
-function buildHtml(type, post, material) {
+function buildHtml(type, post, material, { imagePath = null, youtube = null } = {}) {
   const paras = post.paragraphs
     .map((p) => String(p).trim())
     .filter(Boolean)
     .map((p) => `<p>${esc(p)}</p>`)
     .flatMap((p, i) => (PERSONA.lineGap && i > 0 ? ['<p><br></p>', p] : [p]));
 
+  if (youtube?.id) {
+    const isShorts = Boolean(youtube.isShorts);
+    const w = isShorts ? 320 : 560;
+    const h = isShorts ? 560 : 315;
+    const cls = isShorts ? ' class="youtube-shorts-embed"' : '';
+    const maxW = isShorts ? '320px' : '100%';
+    const widthStyle = isShorts ? '100%' : `${w}px`;
+    paras.unshift(
+      `<div><iframe${cls} src="https://www.youtube.com/embed/${esc(youtube.id)}" width="${w}" height="${h}" frameborder="0" allowfullscreen="true" style="max-width:${maxW};width:${widthStyle};aspect-ratio:${w} / ${h};height:auto;display:block;margin:0 auto;border:none;padding:0"></iframe></div>`
+    );
+  } else if (imagePath) {
+    paras.unshift(
+      `<p><img src="${esc(imagePath)}" alt="" style="max-width:100%;display:block;margin:1em 0"></p>`
+    );
+  }
+
   /** @type {Array<{ title: string; url: string; source: string }>} */
-  let sources = [];
-  const idx = (post.used_indexes || []).filter(
-    (i) => Number.isInteger(i) && i >= 0 && i < material.length
-  );
-  if (type === 'news' || PERSONA.feeds?.[type]) sources = idx.map((i) => material[i]);
-  if (type === 'trend') sources = idx.flatMap((i) => material[i].news.slice(0, 2));
-  sources = sources.filter((s) => s?.url && /^https?:\/\//.test(s.url)).slice(0, 3);
+  const sources = pickPostSources(type, post, material);
 
   if (sources.length) {
     paras.push('<p><br></p>');
@@ -356,6 +370,388 @@ function buildHtml(type, post, material) {
   }
   paras.push(`<p><br></p><p><em>🤖 봇이 자동으로 작성한 글입니다.</em></p>`);
   return sanitizeArticleContent(paras.join(''));
+}
+
+/** @returns {Array<{ title: string; url: string; source: string }>} */
+function pickPostSources(type, post, material) {
+  let sources = [];
+  const idx = (post.used_indexes || []).filter(
+    (i) => Number.isInteger(i) && i >= 0 && i < material.length
+  );
+  if (type === 'news' || PERSONA.feeds?.[type]) sources = idx.map((i) => material[i]);
+  if (type === 'trend') sources = idx.flatMap((i) => material[i].news.slice(0, 2));
+  return sources.filter((s) => s?.url && /^https?:\/\//.test(s.url)).slice(0, 3);
+}
+
+const IMAGE_SKIP_URL_RE = /(?:^|[/._-])(logo|favicon|icon|default[-_]?og|no[-_]?image|blank)(?:[./_-]|$)|\.svg(?:\?|$)/i;
+const PRIVATE_HOST_RE =
+  /^(?:localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[?::1\]?$)/i;
+const ALLOWED_IMAGE_FORMATS = new Set(['jpeg', 'png', 'webp', 'gif']);
+const MAX_SOURCE_IMAGE_BYTES = 5 * 1024 * 1024;
+const SOURCE_IMAGE_MIN_WIDTH = 220;
+const SOURCE_IMAGE_MIN_HEIGHT = 150;
+const SOURCE_IMAGE_MAX_WIDTH = 1400;
+
+/** @param {string} rawUrl */
+function isPublicHttpUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    return !PRIVATE_HOST_RE.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** @param {string} gurl */
+function decodeLegacyGoogleNewsUrl(gurl) {
+  const m = gurl.match(/\/articles\/([A-Za-z0-9_-]+)/);
+  if (!m) return null;
+  try {
+    const raw = Buffer.from(m[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString(
+      'latin1'
+    );
+    const urlMatch = raw.match(/https?:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+/);
+    if (urlMatch && !urlMatch[0].includes('news.google.com') && isPublicHttpUrl(urlMatch[0])) {
+      return urlMatch[0];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Google News RSS 링크를 실제 언론사 기사 URL로 해석한다.
+ * @param {string} rawUrl
+ */
+async function resolveNewsUrl(rawUrl) {
+  if (!isPublicHttpUrl(rawUrl)) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.hostname !== 'news.google.com') return rawUrl;
+
+  const legacy = decodeLegacyGoogleNewsUrl(rawUrl);
+  if (legacy) return legacy;
+
+  try {
+    const pageRes = await fetch(rawUrl, {
+      headers: {
+        'user-agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+      },
+      signal: AbortSignal.timeout(6_000)
+    });
+    if (!pageRes.ok) return null;
+    const pageHtml = await pageRes.text();
+    const id = rawUrl.match(/\/articles\/([^?/#]+)/)?.[1];
+    const sg = pageHtml.match(/data-n-a-sg="([^"]+)"/)?.[1];
+    const ts = pageHtml.match(/data-n-a-ts="([^"]+)"/)?.[1];
+    if (!id || !sg || !ts) return null;
+
+    const payload = JSON.stringify([
+      [
+        [
+          'Fbv4je',
+          JSON.stringify([
+            'garturlreq',
+            [
+              ['X', 'X', ['X', 'X'], null, null, 1, 1, 'KR:ko', null, 1, null, null, null, null, null, 0, 1],
+              'X',
+              'X',
+              1,
+              [1, 1, 1],
+              1,
+              1,
+              null,
+              0,
+              0,
+              null,
+              0
+            ],
+            id,
+            Number(ts),
+            sg
+          ]),
+          null,
+          'generic'
+        ]
+      ]
+    ]);
+
+    const batchRes = await fetch(
+      'https://news.google.com/_/DotsSplashUi/data/batchexecute',
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          'user-agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+        },
+        body: `f.req=${encodeURIComponent(payload)}`,
+        signal: AbortSignal.timeout(6_000)
+      }
+    );
+    if (!batchRes.ok) return null;
+    const body = await batchRes.text();
+    for (const line of body.split('\n')) {
+      if (!line.includes('garturlres')) continue;
+      try {
+        const outer = JSON.parse(line);
+        const inner = JSON.parse(outer?.[0]?.[2] ?? 'null');
+        const resolved = typeof inner?.[1] === 'string' ? inner[1] : null;
+        if (resolved && isPublicHttpUrl(resolved)) return resolved;
+      } catch {
+        continue;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * 기사 HTML을 가져온다.
+ * @param {string} articleUrl
+ */
+async function fetchArticleHtml(articleUrl) {
+  if (!isPublicHttpUrl(articleUrl)) return null;
+  const res = await fetch(articleUrl, {
+    headers: {
+      'user-agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'accept-language': 'ko-KR,ko;q=0.9,en;q=0.8'
+    },
+    signal: AbortSignal.timeout(6_000)
+  });
+  if (!res.ok) return null;
+  return res.text();
+}
+
+/**
+ * 기사 HTML에서 임베드된 유튜브 영상 1개를 찾는다 (iframe 우선, 그다음 본문 링크).
+ * oEmbed로 실제 재생 가능한 공개 영상인지 검증한다.
+ * @param {string} html
+ * @returns {Promise<{ id: string; isShorts: boolean } | null>}
+ */
+async function extractArticleYoutube(html) {
+  /** @type {Array<{ id: string; isShorts: boolean }>} */
+  const candidates = [];
+  const seen = new Set();
+  /** @param {string} rawUrl */
+  const pushUrl = (rawUrl) => {
+    const clean = decodeXml(rawUrl);
+    const id = youtubeIdFromUrl(clean);
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    candidates.push({ id, isShorts: /\/shorts\//i.test(clean) });
+  };
+
+  for (const m of html.matchAll(/<iframe\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)) {
+    if (/youtube(?:-nocookie)?\.com|youtu\.be/i.test(m[1])) pushUrl(m[1]);
+  }
+  for (const m of html.matchAll(
+    /https?:\/\/(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com\/(?:watch\?[^\s"'<>]*v=[\w-]{11}|shorts\/[\w-]{11}|embed\/[\w-]{11})|youtu\.be\/[\w-]{11})/gi
+  )) {
+    pushUrl(m[0]);
+  }
+
+  for (const c of candidates.slice(0, 3)) {
+    const info = await fetchYoutubeInfo(c.id);
+    if (info?.title) return c;
+  }
+  return null;
+}
+
+/**
+ * 기사 HTML에서 대표 이미지 URL(og:image / twitter:image / JSON-LD image)을 추출한다.
+ * @param {string} html
+ * @param {string} articleUrl
+ */
+function extractArticleImageUrlFromHtml(html, articleUrl) {
+  /** @type {string[]} */
+  const candidates = [];
+  for (const m of html.matchAll(/<meta\b[^>]+>/gi)) {
+    const tagStr = m[0];
+    const key =
+      tagStr.match(/\b(?:property|name)=["'](og:image|twitter:image|twitter:image:src)["']/i)?.[1];
+    if (!key) continue;
+    const content = tagStr.match(/\bcontent=["']([^"']+)["']/i)?.[1];
+    if (content) candidates.push(decodeXml(content.trim()));
+  }
+
+  for (const m of html.matchAll(
+    /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  )) {
+    try {
+      const ld = JSON.parse(m[1]);
+      const items = Array.isArray(ld) ? ld : [ld];
+      for (const item of items) {
+        const img = item?.image;
+        if (typeof img === 'string') candidates.push(img);
+        else if (Array.isArray(img)) {
+          for (const x of img) {
+            if (typeof x === 'string') candidates.push(x);
+            else if (typeof x?.url === 'string') candidates.push(x.url);
+          }
+        } else if (typeof img?.url === 'string') {
+          candidates.push(img.url);
+        }
+      }
+    } catch {
+      // ignore invalid JSON-LD
+    }
+  }
+
+  for (const raw of candidates) {
+    if (!raw || raw.startsWith('data:')) continue;
+    let resolved;
+    try {
+      resolved = new URL(raw, articleUrl).href;
+    } catch {
+      continue;
+    }
+    if (!isPublicHttpUrl(resolved) || IMAGE_SKIP_URL_RE.test(resolved)) continue;
+    return resolved;
+  }
+  return null;
+}
+
+/**
+ * MinIO(S3 API)에 WebP 이미지를 업로드하고 사이트 경로(`/images/jjal/...`)를 반환한다.
+ * @param {Buffer} webpBuffer
+ * @param {string} uploader
+ */
+async function uploadBotImageToMinio(webpBuffer, uploader) {
+  const rawEndpoint = process.env.BOT_MINIO_ENDPOINT || process.env.MINIO_ENDPOINT;
+  const bucketRaw = process.env.MINIO_BUCKET;
+  const accessKeyId = process.env.MINIO_ACCESS_KEY;
+  const secretAccessKey = process.env.MINIO_SECRET_KEY;
+  if (!rawEndpoint || !bucketRaw || !accessKeyId || !secretAccessKey) {
+    throw new Error('MINIO 환경변수가 없습니다.');
+  }
+
+  const endpoint = new URL(
+    /^[a-z][a-z\d+.-]*:\/\//i.test(rawEndpoint) ? rawEndpoint : `http://${rawEndpoint}`
+  );
+  const [bucket, ...prefixParts] = bucketRaw.split('/').filter(Boolean);
+  const prefix = prefixParts.join('/');
+
+  const now = new Date();
+  const kst = new Date(now.getTime() + KST_OFFSET_MS);
+  const year = kst.getUTCFullYear();
+  const month = kst.getUTCMonth() + 1;
+  const day = kst.getUTCDate();
+  const emailPrefix = uploader.substring(0, 8).replace(/[^a-zA-Z0-9]/g, '') || 'bot';
+  const fileName = `${emailPrefix}_meme_${now.getTime()}.webp`;
+  const key = `jjal/${year}/${month}/${day}/${fileName}`;
+  const objectKey = prefix ? `${prefix}/${key}` : key;
+
+  const s3 = new S3Client({
+    endpoint: endpoint.origin,
+    region: process.env.MINIO_REGION || 'us-east-1',
+    forcePathStyle: true,
+    credentials: { accessKeyId, secretAccessKey }
+  });
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: objectKey,
+      Body: webpBuffer,
+      ContentType: 'image/webp',
+      Metadata: {
+        originalname: encodeURIComponent(fileName),
+        uploader: encodeURIComponent(uploader),
+        uploadedat: now.toISOString()
+      }
+    })
+  );
+  return `/images/${key}`;
+}
+
+/**
+ * 출처 기사 목록에서 유튜브 임베드(우선) 또는 대표 이미지/짤 1장을 추출한다.
+ * 실패 시 빈 객체를 반환해 글 작성은 정상 진행되도록 한다.
+ * @param {Array<{ title: string; url: string; source: string }>} sources
+ * @param {string} uploader
+ * @param {{ dryRun?: boolean }} [options]
+ * @returns {Promise<{ imagePath: string | null; youtube: { id: string; isShorts: boolean } | null }>}
+ */
+async function fetchAndStoreSourceMedia(sources, uploader, { dryRun = false } = {}) {
+  for (const s of sources.slice(0, 2)) {
+    try {
+      const articleUrl = await resolveNewsUrl(s.url);
+      if (!articleUrl) continue;
+      const html = await fetchArticleHtml(articleUrl);
+      if (!html) continue;
+
+      const youtube = await extractArticleYoutube(html);
+      if (youtube) {
+        log('post youtube attached', { articleUrl, youtubeId: youtube.id, isShorts: youtube.isShorts });
+        return { imagePath: null, youtube };
+      }
+
+      const imageUrl = extractArticleImageUrlFromHtml(html, articleUrl);
+      if (!imageUrl) continue;
+
+      const imgRes = await fetch(imageUrl, {
+        headers: {
+          'user-agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          referer: articleUrl,
+          accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
+        },
+        signal: AbortSignal.timeout(8_000)
+      });
+      if (!imgRes.ok) continue;
+      const buf = Buffer.from(await imgRes.arrayBuffer());
+      if (!buf.length || buf.length > MAX_SOURCE_IMAGE_BYTES) continue;
+
+      const meta = await sharp(buf, { animated: true, limitInputPixels: 25_000_000 }).metadata();
+      if (
+        !meta.format ||
+        !ALLOWED_IMAGE_FORMATS.has(meta.format) ||
+        !meta.width ||
+        !meta.height ||
+        meta.width < SOURCE_IMAGE_MIN_WIDTH ||
+        meta.height < SOURCE_IMAGE_MIN_HEIGHT
+      ) {
+        continue;
+      }
+
+      if (dryRun) {
+        log('post image (dry-run)', {
+          articleUrl,
+          imageUrl,
+          format: meta.format,
+          width: meta.width,
+          height: meta.height
+        });
+        return { imagePath: `(dry-run) ${imageUrl}`, youtube: null };
+      }
+
+      const webp = await sharp(buf, { animated: true, limitInputPixels: 25_000_000 })
+        .rotate()
+        .resize({ width: SOURCE_IMAGE_MAX_WIDTH, withoutEnlargement: true })
+        .webp({ quality: 85, effort: 4 })
+        .toBuffer();
+      const storedPath = await uploadBotImageToMinio(webp, uploader);
+      log('post image uploaded', { storedPath, bytes: webp.length, from: imageUrl });
+      return { imagePath: storedPath, youtube: null };
+    } catch (err) {
+      log('post media skip', {
+        url: s.url,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+  return { imagePath: null, youtube: null };
 }
 
 // ---------- memory (git repo on Forgejo) ----------
@@ -1165,7 +1561,7 @@ async function articleForPrompt(article) {
   };
 }
 
-async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
+async function doVisitComment(prisma, bot, { articleId, parentId, text, dryRun }) {
   const client = getClient();
   const state = loadState();
   const memories = loadMemories();
@@ -1237,10 +1633,27 @@ async function doVisitComment(prisma, bot, { articleId, text, dryRun }) {
   if (text) {
     if (!articleId) fail('--text 는 --article 과 같이 써야 합니다.');
     const article = candidates[0];
-    log('manual comment', { articleId: article.id, title: article.title, comment: text });
+    let parent = null;
+    if (parentId) {
+      parent = await prisma.comment.findFirst({
+        where: { id: parentId, articleId: article.id, state: 'write' },
+        select: { id: true, email: true, nickname: true, depth: true, content: true }
+      });
+      if (!parent) fail(`부모 댓글을 찾을 수 없습니다: ${parentId}`);
+    }
+    log('manual comment', {
+      articleId: article.id,
+      parentCommentId: parent?.id ?? null,
+      title: article.title,
+      comment: text
+    });
     if (dryRun) return null;
-    const id = await insertComment(prisma, bot, { article, parent: null, content: text });
-    log('commented', { id, articleId: article.id });
+    const id = await insertComment(prisma, bot, { article, parent, content: text });
+    log(parent ? 'replied' : 'commented', {
+      id,
+      parentCommentId: parent?.id ?? null,
+      articleId: article.id
+    });
     return id;
   }
 
@@ -1656,11 +2069,18 @@ async function doPost(prisma, bot, { type, topic, dryRun }) {
     members
   );
   const title = String(post.title).trim().slice(0, 80);
-  const content = buildHtml(postType, post, material);
+  const sources = pickPostSources(postType, post, material);
+  const attachedMedia =
+    PERSONA.attachSourceImage && sources.length > 0
+      ? await fetchAndStoreSourceMedia(sources, bot.email, { dryRun })
+      : { imagePath: null, youtube: null };
+  const content = buildHtml(postType, post, material, attachedMedia);
   if (!title || !content) throw new Error('empty title/content from model');
 
   log(`generated (${postType})`, {
     title,
+    hasImage: Boolean(attachedMedia.imagePath),
+    hasYoutube: Boolean(attachedMedia.youtube),
     input_tokens: post.usage?.input_tokens,
     output_tokens: post.usage?.output_tokens
   });
@@ -1679,7 +2099,11 @@ async function doPost(prisma, bot, { type, topic, dryRun }) {
       boardId: BOARD_ID,
       title,
       content,
-      hasYoutube: content.includes('youtube.com') || content.includes('youtu.be')
+      hasImage: Boolean(attachedMedia.imagePath),
+      hasYoutube:
+        Boolean(attachedMedia.youtube) ||
+        content.includes('youtube.com') ||
+        content.includes('youtu.be')
     }
   });
   await bustBoardListCache(prisma);
@@ -1779,7 +2203,7 @@ commands:
   post [--type T]        지금 바로 1개 작성 (T: chat | news | trend, 생략 시 랜덤)
   post --topic "..."     주제를 정해서 1개 작성
   comment [--article ID] 지금 바로 다른 회원 글 하나에 댓글 (ID 생략 시 랜덤)
-  comment --article ID --text "..."  정해진 문구 그대로 댓글
+  comment --article ID [--parent CID] --text "..."  정해진 문구 그대로 댓글/답글
   reply                  봇 글/댓글에 달린 새 댓글에 필요하면 답글
   memory                 기억 목록 보기
   memory forget <닉/id>  기억 지우기 (Forgejo dgst-bot-memory 리포에 커밋)
@@ -1823,6 +2247,7 @@ async function main() {
     if (command === 'comment')
       await doVisitComment(prisma, bot, {
         articleId: typeof flags.article === 'string' ? flags.article : undefined,
+        parentId: typeof flags.parent === 'string' ? flags.parent : undefined,
         text: typeof flags.text === 'string' ? flags.text : undefined,
         dryRun
       });

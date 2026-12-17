@@ -45,6 +45,11 @@ fi
 # 예: 100.74.208.69:5432 → 100.74.208.69
 BOT_DB_HOST="$(docker port dgst_postgres 5432/tcp | head -1 | sed -E 's/:[0-9]+$//; s/^\[|\]$//g')"
 export BOT_DB_HOST
+BOT_MINIO_HOSTPORT="$(docker port common-minio 9000/tcp 2>/dev/null | head -1 || true)"
+if [ -n "$BOT_MINIO_HOSTPORT" ]; then
+  BOT_MINIO_ENDPOINT="http://$BOT_MINIO_HOSTPORT"
+  export BOT_MINIO_ENDPOINT
+fi
 
 LOCK="${XDG_RUNTIME_DIR:-/tmp}/dgst-bot.lock"
 exec flock -w 300 "$LOCK" \
