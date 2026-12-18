@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import sanitizeHtml from 'sanitize-html';
 
-  /** @typedef {{ title: string; description: string; image?: string; favicon?: string; siteName?: string }} OgData */
+  /** @typedef {{ title: string; description: string; image?: string; favicon?: string; siteName?: string; fallback?: boolean }} OgData */
 
   let { url } = $props();
   let ogData = $state(/** @type {OgData | null} */ (null));
@@ -20,31 +20,22 @@
   );
 
   onMount(async () => {
-    console.log('🔍 OGPreview 시작:', url);
     try {
       const response = await fetch(`/api/og?url=${encodeURIComponent(url)}`);
-      console.log('📡 API 응답 상태:', response.status);
       if (response.ok) {
         const nextOgData = /** @type {OgData} */ (await response.json());
-        ogData = nextOgData;
-        console.log('📊 OG 데이터:', nextOgData);
-        if (!nextOgData.title || !nextOgData.description) {
-          console.error('❌ OG 데이터 부족:', {
-            title: nextOgData.title,
-            description: nextOgData.description
-          });
+        if (nextOgData.fallback || !nextOgData.title || !nextOgData.description) {
           error = true;
+        } else {
+          ogData = nextOgData;
         }
       } else {
-        console.error('❌ API 응답 실패:', response.status);
         error = true;
       }
-    } catch (err) {
-      console.error('❌ OG 데이터 로드 실패:', err);
+    } catch {
       error = true;
     } finally {
       loading = false;
-      console.log('✅ OGPreview 로딩 완료');
     }
   });
 </script>
@@ -58,22 +49,7 @@
       <span class="text-muted">미리보기 로딩중...</span>
     </div>
   </div>
-{:else if error || !ogData}
-  <!-- OG 데이터가 없으면 일반 링크로 표시 -->
-  <a href={url} target="dgst_out_link" rel="noopener noreferrer" class="text-decoration-none">
-    <div class="og-preview border rounded p-3 my-2" style="max-width: 500px; cursor: pointer;">
-      <div class="d-flex align-items-center">
-        <div class="me-3">
-          <i class="bi bi-link-45deg text-primary" style="font-size: 24px;"></i>
-        </div>
-        <div class="flex-grow-1">
-          <div class="fw-bold text-primary text-break">{url}</div>
-          <small class="text-muted" style="font-size: 11px;">{new URL(url).hostname}</small>
-        </div>
-      </div>
-    </div>
-  </a>
-{:else}
+{:else if !error && ogData}
   <!-- OG 미리보기 표시 -->
 
   <div

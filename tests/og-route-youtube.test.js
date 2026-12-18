@@ -69,5 +69,24 @@ describe('/api/og YouTube titles', () => {
     fetchMock.mockRejectedValue(new Error('fetch failed'));
     const og = await call('https://example.com/a');
     expect(og).toMatchObject({ title: 'example.com', fallback: true });
+    expect(cache.setJson).not.toHaveBeenCalled();
+  });
+
+  it('short-caches deterministic 4xx bot-blocked responses (e.g. HTTP 418) and preserves fallback flag on hit', async () => {
+    const blockedUrl = 'https://search.shopping.naver.com/catalog/52628065036';
+    fetchMock.mockResolvedValue(new Response('teapot', { status: 418 }));
+    const og = await call(blockedUrl);
+    expect(og).toMatchObject({ title: 'search.shopping.naver.com', fallback: true });
+    expect(cache.setJson).toHaveBeenCalledWith(
+      `og_cache:${blockedUrl}`,
+      expect.objectContaining({ fallback: true }),
+      900,
+      'og'
+    );
+
+    cache.getJson.mockResolvedValueOnce(og);
+    const cachedOg = await call(blockedUrl);
+    expect(cachedOg).toMatchObject({ title: 'search.shopping.naver.com', fallback: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

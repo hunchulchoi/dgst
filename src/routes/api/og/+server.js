@@ -10,6 +10,8 @@ import {
 } from '#lib/server/ogMetadata.js';
 
 const OG_NS = 'og';
+const OG_CACHE_TTL_SECONDS = 10800;
+const OG_FALLBACK_CACHE_TTL_SECONDS = 900;
 import logger from '#lib/util/logger.js';
 
 /**
@@ -70,10 +72,16 @@ async function fetchOGData(targetUrl) {
 
   const cacheKey = `og_cache:${safeUrl}`;
   try {
-    const cached = await getJson(cacheKey, OG_NS);
+    const cached =
+      /** @type {{ title?: string; description?: string; image?: string; url?: string; siteName?: string; favicon?: string; fallback?: boolean } | null} */ (
+        await getJson(cacheKey, OG_NS)
+      );
     if (cached) {
       console.log(`✅ [pgCache Hit] OG 데이터 반환: ${safeUrl}`);
-      return json(decodeOgTextFields(cached));
+      return json({
+        ...decodeOgTextFields(cached),
+        ...(cached.fallback ? { fallback: true } : {})
+      });
     } else {
       logger.warn({
         message: `🐌 [pgCache Miss] 캐시가 없습니다. 외부 서버 통신을 시도합니다.`,
@@ -115,6 +123,17 @@ async function fetchOGData(targetUrl) {
     });
 
     if (!response.ok) {
+      // 4xx 응답(예: 네이버쇼핑 418 봇 차단, 403, 404 등)은 반복 외부 요청을 막기 위해 짧게 캐시
+      if (response.status >= 400 && response.status < 500) {
+        const fallback = fallbackOgData(safeUrl);
+        try {
+          await setJson(cacheKey, fallback, OG_FALLBACK_CACHE_TTL_SECONDS, OG_NS);
+        } catch (cacheError) {
+          console.error(`🚨 pgCache 폴백 저장 실패 (${safeUrl}):`, cacheError);
+        }
+        console.error(`OG 데이터 가져오기 실패 (${safeUrl}): HTTP ${response.status}`);
+        return json(fallback);
+      }
       throw new Error(`HTTP ${response.status}`);
     }
 
@@ -123,9 +142,9 @@ async function fetchOGData(targetUrl) {
     // Open Graph 메타 태그 파싱
     const ogData = decodeOgTextFields(parseOpenGraphData(html, safeUrl));
 
-    // 성공한 데이터에 한정해 레디스에 3시간(10800초) 캐시
+    // 성공한 데이터에 한정해 3시간(10800초) 캐시
     try {
-      await setJson(cacheKey, ogData, 10800, OG_NS);
+      await setJson(cacheKey, ogData, OG_CACHE_TTL_SECONDS, OG_NS);
       console.log(`💾 [pgCache Miss] OG 데이터 캐싱 완료: ${safeUrl}`);
     } catch (cacheError) {
       console.error(`🚨 pgCache 저장 실패 (${safeUrl}):`, cacheError);
