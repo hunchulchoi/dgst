@@ -1,4 +1,5 @@
 import { devices, expect, test } from '@playwright/test';
+import { sanitizeArticleContent } from '../src/lib/server/sanitizeArticleContent.js';
 
 const editorSelector = '.lexical-editor__content[contenteditable="true"]';
 
@@ -462,4 +463,29 @@ test('Lexical editor creates OG cards from pasted URLs', async ({ page }) => {
   await expect(html).toContainText('/og/smoke.png');
   await expect(html).toContainText('https://example.com/smoke-og');
   await expect(page.locator('[data-testid="editor-title"]')).toHaveText('Smoke OG Title');
+});
+
+// 저장 → 재진입을 반복해도 미디어 블록 주변 빈 줄이 늘어나면 안 된다 (수정 글 빈줄 누적 회귀).
+test('Lexical editor keeps blank lines stable across save and reopen cycles around media', async ({
+  page
+}) => {
+  /** 서버 저장 경로(write +page.server.js)와 같은 변환 */
+  const serverRoundTrip = (/** @type {string} */ html) =>
+    sanitizeArticleContent(html.replace(/<p>\s*<br\s*\/?>(\s|\u00A0)*<\/p>/g, '<br>'));
+  const countBlankLines = (/** @type {string} */ html) => (html.match(/<br\b/gi) || []).length;
+
+  let stored = serverRoundTrip(
+    '<p>a</p><iframe src="https://www.youtube.com/embed/abc123" width="560" height="315"></iframe><p><br></p><p>b</p>'
+  );
+  const counts = [];
+  for (let round = 0; round < 4; round += 1) {
+    await gotoSmokeEditor(page, { initialHtml: stored });
+    const html = (await page.locator('[data-testid="editor-html"]').textContent()) ?? '';
+    counts.push(countBlankLines(html));
+    stored = serverRoundTrip(html);
+  }
+
+  // 첫 저장 이후에는 값이 고정되어야 한다 (이전 버그: 저장할 때마다 +2씩 증가)
+  expect(counts[2]).toBe(counts[1]);
+  expect(counts[3]).toBe(counts[1]);
 });

@@ -48,7 +48,7 @@ const ARTICLE_SANITIZE_OPTIONS = {
     audio: ['src', 'controls', 'style'],
     a: ['href', 'target', 'rel', 'class'],
     img: ['src', 'alt', 'width', 'height', 'style', 'class'],
-    div: ['class', 'style', 'position'],
+    div: ['class', 'style', 'position', 'data-lexical-html-block'],
     span: ['style', 'class'],
     strong: ['class'],
     pre: ['class'],

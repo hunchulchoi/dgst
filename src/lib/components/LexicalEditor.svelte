@@ -505,6 +505,13 @@
       return new HtmlBlockNode(serializedNode.html || '');
     }
 
+    // DecoratorNode defaults to inline, which wrapped this block in a <p> on export
+    // (<p><div>…</div></p>). The browser re-parses that into empty <p> siblings, and
+    // each save/load cycle added two more blank lines around media.
+    isInline() {
+      return false;
+    }
+
     exportJSON() {
       return {
         type: 'html-block',
