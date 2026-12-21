@@ -14,7 +14,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-export PATH="$HOME/.nvm/versions/node/v22.23.4/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH="$HOME/.nvm/versions/node/v22.24.0/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
 PROJECT_ID="$(sed -n 's/.*"workspaceId": *"\([^"]*\)".*/\1/p' .infisical.json)"
 
