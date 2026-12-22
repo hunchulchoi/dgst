@@ -14,7 +14,8 @@ const ERROR_TYPES = new Set([
   'MissingSecret',
   'UntrustedHost',
   'JWTSessionError',
-  'MissingCSRF'
+  'MissingCSRF',
+  'Configuration'
 ]);
 
 /** @param {unknown} value @returns {Record<string, unknown>} */
@@ -35,10 +36,18 @@ export function summarizeAuthError(error, hasPkceCookie) {
       : 'other';
   let reason = 'unknown';
   let current = root;
+  /** @type {{ name?: string, code?: string } | null} */
+  let deepest = null;
   const seen = new Set();
   for (let depth = 0; depth < 8 && !seen.has(current); depth++) {
     seen.add(current);
     const message = typeof current.message === 'string' ? current.message : '';
+    if (depth > 0 && typeof current.name === 'string') {
+      deepest = {
+        name: current.name.slice(0, 64),
+        code: typeof current.code === 'string' ? current.code.slice(0, 32) : undefined
+      };
+    }
     if (current.name === 'JWTExpired') reason = 'expired';
     else if (current.name === 'JWEDecryptionFailed') reason = 'decryption-failed';
     else if (current.name === 'JWTInvalid' || current.name === 'JWEInvalid') reason = 'malformed';
@@ -52,7 +61,14 @@ export function summarizeAuthError(error, hasPkceCookie) {
   if (errorType === 'InvalidCheck' && reason === 'unknown') {
     reason = check === 'pkce' && hasPkceCookie === false ? 'cookie-missing' : 'invalid-check';
   }
-  return { errorType, reason, check };
+  // 원인 클래스 이름과 코드만 남긴다 (예: PrismaClientInitializationError, P1001). 메시지는 남기지 않는다.
+  return {
+    errorType,
+    reason,
+    check,
+    ...(deepest?.name && { causeName: deepest.name }),
+    ...(deepest?.code && { causeCode: deepest.code })
+  };
 }
 
 /**

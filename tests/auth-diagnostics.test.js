@@ -55,6 +55,41 @@ describe('auth diagnostics', () => {
     ).toBe('provider-mismatch');
   });
 
+  it('classifies Auth.js configuration errors and keeps only the root cause name and code', () => {
+    const root = Object.assign(new Error('There was a problem with the server configuration.'), {
+      type: 'Configuration'
+    });
+    const dbError = Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:5432 user=secret'), {
+      name: 'PrismaClientInitializationError',
+      code: 'P1001'
+    });
+    root.cause = { err: dbError };
+    const summary = summarizeAuthError(root, false);
+    expect(summary).toMatchObject({
+      errorType: 'Configuration',
+      causeName: 'PrismaClientInitializationError',
+      causeCode: 'P1001'
+    });
+    expect(JSON.stringify(summary)).not.toMatch(/secret|10\.0\.0\.5|ECONNREFUSED/);
+  });
+
+  it('logs a configuration failure as an error with its classification', () => {
+    const { logger, diagnostics } = fixture();
+    const event = request('code=private-code', true);
+    diagnostics.begin(event);
+    const error = Object.assign(new Error('There was a problem with the server configuration.'), {
+      type: 'Configuration'
+    });
+    diagnostics.logError(error, event);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        errorType: 'Configuration',
+        reason: 'unknown',
+        event: 'auth.error'
+      })
+    );
+  });
+
   it('retains an error for a first callback with no PKCE cookie', () => {
     const { logger, diagnostics } = fixture();
     const event = request();
