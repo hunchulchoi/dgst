@@ -67,6 +67,7 @@
     BOARD_UPLOAD_SOURCE_MAX_BYTES,
     BOARD_UPLOAD_SOURCE_MAX_MB
   } from '#lib/util/uploadLimits.js';
+  import { retryOnNetworkError } from '#lib/util/uploadRetry.js';
 
   let {
     uploadPlus,
@@ -1588,10 +1589,12 @@
     for (const [name, value] of formData.entries()) {
       if (typeof value === 'string') fields[name] = value;
     }
-    return sendUploadRequest(
-      '/board/upload/complete',
-      JSON.stringify({ uploadId, fields }),
-      'application/json'
+    return retryOnNetworkError(() =>
+      sendUploadRequest(
+        '/board/upload/complete',
+        JSON.stringify({ uploadId, fields }),
+        'application/json'
+      )
     );
   }
 
@@ -1605,7 +1608,10 @@
       return postChunkedUpload(upload, formData);
     }
     const multipart = encodeMultipartFormData(formData);
-    return sendUploadRequest('/board/upload', multipart.body, multipart.contentType);
+    // 모바일 연결이 본문 전송 중 끊기면(499) 한두 번 더 시도한다.
+    return retryOnNetworkError(() =>
+      sendUploadRequest('/board/upload', multipart.body, multipart.contentType)
+    );
   }
 
   /** @param {File[]} files */
@@ -1737,8 +1743,16 @@
         search: typeof location !== 'undefined' ? location.search : undefined,
         importTarget: '#lib/components/LexicalEditor.svelte',
         phase: 'file-upload',
-        details:
-          error && typeof error === 'object' && 'serverLimitExceeded' in error
+        details: {
+          // 운영 알림(텔레그램)에 쓰이는 사진 정보
+          file: failedUploadFile
+            ? {
+                name: failedUploadFile.name,
+                size: failedUploadFile.size,
+                type: failedUploadFile.type
+              }
+            : undefined,
+          ...(error && typeof error === 'object' && 'serverLimitExceeded' in error
             ? {
                 serverLimitExceeded: true,
                 fileSize: Number(/** @type {{ fileSize?: unknown }} */ (error).fileSize ?? 0),
@@ -1746,7 +1760,8 @@
                   /** @type {{ responseText?: unknown }} */ (error).responseText ?? ''
                 ).slice(0, 500)
               }
-            : undefined
+            : {})
+        }
       });
       const isTooLarge = isUploadTooLargeError(error);
       await swalFire({

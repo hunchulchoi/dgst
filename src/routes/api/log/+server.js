@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { checkRateLimit } from '#lib/server/apiRateLimit.js';
 import logger from '#lib/util/logger.js';
+import { formatBytesForAlert, sendTelegramAlert } from '#lib/server/telegramAlert.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -310,6 +311,28 @@ export async function POST(event) {
       logger.warn(logMessage);
     } else {
       logger.info(logMessage);
+    }
+
+    // 사진·파일 업로드 실패는 운영자에게 텔레그램으로 바로 알린다 (같은 실패는 10분에 한 번).
+    if (logLevel === 'error' && /-upload-failed$/.test(logMessage.type ?? '')) {
+      const file = logData.details?.file ?? {};
+      const fileName = typeof file.name === 'string' ? file.name.slice(0, 200) : '(이름 없음)';
+      const text = [
+        `[업로드 실패] ${logMessage.type}`,
+        `사용자: ${logMessage.nickname ?? '(비로그인)'}`,
+        `파일: ${fileName}`,
+        `크기: ${formatBytesForAlert(typeof file.size === 'number' ? file.size : undefined)}`,
+        `형식: ${typeof file.type === 'string' ? file.type.slice(0, 80) : '알 수 없음'}`,
+        `경로: ${logMessage.pathname ?? '-'}`,
+        `뷰포트: ${logMessage.viewport ?? '-'}`,
+        `오류: ${logMessage.errorName ?? ''} ${logMessage.errorMessage ?? ''}`.trim(),
+        `cfRay: ${logMessage.cfRay ?? '-'}`,
+        `fingerprint: ${logData.fingerprint ?? '-'}`
+      ].join('\n');
+      void sendTelegramAlert({
+        key: `${logMessage.type}:${logMessage.nickname ?? ''}:${fileName}:${file.size ?? ''}`,
+        text
+      });
     }
 
     return json({ success: true });
