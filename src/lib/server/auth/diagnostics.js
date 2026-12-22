@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { sendTelegramAlert } from '#lib/server/telegramAlert.js';
 
 const TTL_MS = 15 * 60 * 1000;
 const MAX_SUCCESSES = 1000;
@@ -140,6 +141,20 @@ export function createAuthDiagnostics(logger, now = Date.now) {
     if (replay) logger.info(entry);
     else if (denied) logger.warn(entry);
     else logger.error(entry);
+    // 로그인 실패(사용자 거부·재사용 공격 제외)는 운영자에게 알린다. 같은 종류는 10분에 한 번.
+    if (!replay && !denied) {
+      void sendTelegramAlert({
+        key: `auth-failed:${summary.errorType}:${summary.reason}:${context?.provider ?? '-'}`,
+        text: [
+          '[로그인 실패]',
+          `종류: ${summary.errorType} / ${summary.reason}`,
+          `확인: ${summary.check}`,
+          `제공자: ${context?.provider ?? '(콜백 외 경로)'}`,
+          `경로: ${context?.pathname ?? '-'}`,
+          `원인: ${summary.causeName ?? '-'}${summary.causeCode ? ` (${summary.causeCode})` : ''}`
+        ].join('\n')
+      });
+    }
   }
 
   /** Call only after the issued session has been resolved to a user.

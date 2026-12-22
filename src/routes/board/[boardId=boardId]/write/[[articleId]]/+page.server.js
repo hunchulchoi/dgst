@@ -15,6 +15,7 @@ import {
   tryAcquireSubmitDedup
 } from '#lib/server/submitDedup.js';
 import { validateArticleContent } from '#lib/util/articleContentValidation.js';
+import { sendTelegramAlert } from '#lib/server/telegramAlert.js';
 
 export const actions = {
   default: async (event) => {
@@ -108,6 +109,17 @@ export const actions = {
         email: session.user.email,
         errorMessage: err instanceof Error ? err.message : String(err),
         trace: traceFromUnknown(err)
+      });
+      void sendTelegramAlert({
+        key: `board-write-failed:${session.user.nickname}:${boardId}`,
+        text: [
+          '[글쓰기 실패]',
+          `사용자: ${session.user.nickname}`,
+          `게시판: ${boardId}`,
+          `글 ID: ${articleId ?? '(새 글)'}`,
+          `제목: ${String(rawTitle ?? '').slice(0, 60)}`,
+          `오류: ${err instanceof Error ? err.name : 'Error'}`
+        ].join('\n')
       });
       throw error(500, '저장 중 오류가 발생하였습니다. 잠시 후 다시 시도해 주세요.');
     }
