@@ -45,7 +45,7 @@ import { getPersona, PERSONAS } from './bot-personas.js';
 
 const { PrismaClient } = prismaPkg;
 
-const MODEL = 'claude-opus-5-5';
+const MODEL = process.env.CLAUDE_MODEL || 'claude-fable-5-2';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-helium';
 let PERSONA;
 try {
